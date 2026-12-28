@@ -10,7 +10,7 @@ layout (location = 2) in vec3 inFragPos;
 layout (location = 3) in vec3 inNormal;
 
 layout (set = 0, binding = 2) uniform sampler2DArray uShadowMap;
-layout (set = 0, binding = 3) uniform sampler2D uSamplers[];
+layout (set = 0, binding = 4) uniform sampler2D uSamplers[];
 
 struct DirLight {
     vec3 dir;

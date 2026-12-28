@@ -5,7 +5,7 @@
 layout (location = 0) in vec2 inUv;
 layout (location = 1) in flat uint inSamplerIdx;
 
-layout (set = 0, binding = 3) uniform sampler2D uSamplers[];
+layout (set = 0, binding = 4) uniform sampler2D uSamplers[];
 
 void main() {
     vec4 color = texture(uSamplers[inSamplerIdx], inUv);
