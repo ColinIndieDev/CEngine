@@ -1,4 +1,5 @@
 #include "Window.h"
+#include "Core/VulkanCore.h"
 
 #include <stdlib.h>
 #include <stdio.h>
@@ -24,15 +25,18 @@ void ceWindowInit(uint32_t width, uint32_t height, const char *title, bool vsync
     ceWindowTitle = title;
     ceWindowVsync = vsync;
 
-    glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_X11);
+#ifdef __linux__
+    glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_WAYLAND);
+#elif defined(_WIN32)
+    glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_WIN32);
+#endif
     glfwInit();
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
 
     ceWindowHandle = glfwCreateWindow(width, height, title, NULL, NULL);
     if (!ceWindowHandle) {
-        fprintf(stderr, "Failed to create GLFW window\n");
         glfwTerminate();
-        exit(-1);
+        VULKAN_ERROR("Failed to create GLFW window");
     }
     glfwMakeContextCurrent(ceWindowHandle);
     glfwSwapInterval(vsync);

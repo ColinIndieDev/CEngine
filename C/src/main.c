@@ -25,8 +25,8 @@ typedef struct {
     alignas(16) vec3s specular;
 } DirectionalLight;
 
-typedef struct __attribute__((aligned(16))) { 
-    float v; 
+typedef struct { 
+    alignas(16) float v; 
 } AlignedFloat;
 
 typedef struct {
@@ -195,8 +195,8 @@ void Cleanup() {
     ceTextureDestroy(&hdrDepthAttachment);
     ceTextureDestroy(&occlusionColorAttachment);
     ceTextureDestroy(&occlusionDepthAttachment);
-    vkDestroyDescriptorSetLayout(ceCoreDevice, samplersDsl, VK_NULL_HANDLE);
-    vkDestroyDescriptorSetLayout(ceCoreDevice, ubosDsl, VK_NULL_HANDLE);
+    ceDescriptorSetLayoutDestroy(samplersDsl);
+    ceDescriptorSetLayoutDestroy(ubosDsl);
     ceDescriptorSetDestroy(&samplersDs);
     ceDescriptorSetDestroy(&ubosDs);
 

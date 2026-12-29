@@ -160,8 +160,7 @@ void ceModelCreate(CeModel *self, const char *path) {
     const struct aiScene *scene = aiImportFile(path, aiProcess_Triangulate | aiProcess_FlipUVs);
 
     if (!scene || scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE || !scene->mRootNode) {
-        fprintf(stderr, "Assimp: %s\n", aiGetErrorString());
-        exit(-1);
+        VULKAN_ERROR("Assimp: %s", aiGetErrorString());
     }
 
     self->directory = calloc(1024, 1);
@@ -192,11 +191,13 @@ void ceModelDestroy(CeModel *self) {
 }
 
 void ceModelUpdateDescriptorSet(CeModel *self, CeDescriptorSet *set, uint32_t firstBinding) {
-    CeTexture allTextures[self->nTexturesLoaded];
+    CeTexture *allTextures = malloc(self->nTexturesLoaded * sizeof(CeTexture));
     for (int i = 0; i < self->nTexturesLoaded; ++i) {
         allTextures[i] = self->texturesLoaded[i].texture;
     }
     ceTextureUpdateDescriptorSetDescriptorArray(allTextures, self->nTexturesLoaded, set, firstBinding);
+
+    free(allTextures);
 }
 
 void ceModelUpdateInstanceBuffers(CeModel *self, void *data, uint32_t n) {

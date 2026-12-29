@@ -25,7 +25,7 @@ void ceDescriptorSetDestroy(CeDescriptorSet *self) {
 }
 
 VkDescriptorSetLayout ceDescriptorSetCreateSamplerLayout(uint32_t *descriptorsPerBinding, uint32_t nBindings, bool lastVariadic) {
-    VkDescriptorSetLayoutBinding bindings[nBindings];
+    VkDescriptorSetLayoutBinding *bindings = malloc(nBindings * sizeof(VkDescriptorSetLayoutBinding));
     for (int i = 0; i < nBindings; ++i) {
         bindings[i] = (VkDescriptorSetLayoutBinding) {
             .binding            = (uint32_t)i,
@@ -35,7 +35,7 @@ VkDescriptorSetLayout ceDescriptorSetCreateSamplerLayout(uint32_t *descriptorsPe
             .pImmutableSamplers = VK_NULL_HANDLE
         };
     }
-    VkDescriptorBindingFlags flags[nBindings];
+    VkDescriptorBindingFlags *flags = malloc(nBindings * sizeof(VkDescriptorBindingFlags));
     for (int i = 0; i < nBindings; ++i) {
         flags[i] = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT;
     }
@@ -55,11 +55,14 @@ VkDescriptorSetLayout ceDescriptorSetCreateSamplerLayout(uint32_t *descriptorsPe
     VULKAN_CHECK_RESULT(vkCreateDescriptorSetLayout(ceCoreDevice, &layoutInfo, VK_NULL_HANDLE, &setLayout), 
                         "Cannot create descriptor set layout");
 
+    free(bindings);
+    free(flags);
+
     return setLayout;
 }
 
 VkDescriptorSetLayout ceDescriptorSetCreateUBOLayout(uint32_t nDescriptors, uint32_t nBindings, VkShaderStageFlags flags) {
-    VkDescriptorSetLayoutBinding bindings[nBindings];
+    VkDescriptorSetLayoutBinding *bindings = malloc(nBindings * sizeof(VkDescriptorSetLayoutBinding));
     for (int i = 0; i < nBindings; ++i) {
         bindings[i] = (VkDescriptorSetLayoutBinding) {
             .binding            = (uint32_t)i,
@@ -79,14 +82,23 @@ VkDescriptorSetLayout ceDescriptorSetCreateUBOLayout(uint32_t nDescriptors, uint
     VULKAN_CHECK_RESULT(vkCreateDescriptorSetLayout(ceCoreDevice, &layoutInfo, VK_NULL_HANDLE, &setLayout), 
                         "Cannot create descriptor set layout");
 
+    free(bindings);
+
     return setLayout;
 }
 
+void ceDescriptorSetLayoutDestroy(VkDescriptorSetLayout layout) {
+    if (!layout) return;
+    vkDestroyDescriptorSetLayout(ceCoreDevice, layout, VK_NULL_HANDLE);
+}
+
 void ceDescriptorSetBind(CeDescriptorSet *sets, uint32_t nSets) {
-    VkDescriptorSet vSets[nSets];
+    VkDescriptorSet *vSets = malloc(nSets * sizeof(VkDescriptorSet));
     for (int i = 0; i < nSets; ++i) {
         vSets[i] = sets[i].set;
     }
     vkCmdBindDescriptorSets(ceCoreCurFrameResource->cmdBuf, VK_PIPELINE_BIND_POINT_GRAPHICS, ceCorePipelineLayout, 0, nSets, 
                             vSets, 0, VK_NULL_HANDLE);
+
+    free(vSets);
 }

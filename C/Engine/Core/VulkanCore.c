@@ -53,7 +53,7 @@ void ceCoreCreateInstance(uint32_t vkVersion) {
     const char **glfwExtension = glfwGetRequiredInstanceExtensions(&glfwCount);
 
     uint32_t count = glfwCount + 1;
-    const char *extensions[count];
+    const char **extensions = malloc(count * sizeof(const char *));
     for (int i = 0; i < glfwCount; ++i) {
         extensions[i] = glfwExtension[i];
     }
@@ -74,6 +74,8 @@ void ceCoreCreateInstance(uint32_t vkVersion) {
     VULKAN_CHECK_RESULT(vkCreateInstance(&createInfo, VK_NULL_HANDLE, &ceCoreInstance), "Failed to create Vulkan instance");
 
     volkLoadInstance(ceCoreInstance);
+
+    free(extensions);
 }
 
 void ceCoreCreateSurface(GLFWwindow *window) {
@@ -83,7 +85,7 @@ void ceCoreCreateSurface(GLFWwindow *window) {
 void ceCoreFindPhysicalDevice() {
     uint32_t deviceCount = 0;
     vkEnumeratePhysicalDevices(ceCoreInstance, &deviceCount, VK_NULL_HANDLE);
-    VkPhysicalDevice devices[deviceCount];
+    VkPhysicalDevice *devices = malloc(deviceCount * sizeof(VkPhysicalDevice));
     vkEnumeratePhysicalDevices(ceCoreInstance, &deviceCount, devices);
     if (deviceCount > 0) {
         ceCorePhysicalDevice = devices[0];
@@ -97,15 +99,17 @@ void ceCoreFindPhysicalDevice() {
         }
     }
 
+    free(devices);
+
     uint32_t formatCount = 0;
     vkGetPhysicalDeviceSurfaceFormatsKHR(ceCorePhysicalDevice, ceCoreSurface, &formatCount, VK_NULL_HANDLE);
-    VkSurfaceFormatKHR surfaceFormats[formatCount]; 
+    VkSurfaceFormatKHR *surfaceFormats = malloc(formatCount * sizeof(VkSurfaceFormatKHR)); 
     vkGetPhysicalDeviceSurfaceFormatsKHR(ceCorePhysicalDevice, ceCoreSurface, &formatCount, surfaceFormats);
     if (formatCount == 0) {
         VULKAN_ERROR("No surface formats supported by GPU");
     }
 
-    VkSurfaceFormatKHR formats[formatCount];
+    VkSurfaceFormatKHR *formats = malloc(formatCount * sizeof(VkSurfaceFormatKHR));
     vkGetPhysicalDeviceSurfaceFormatsKHR(ceCorePhysicalDevice, ceCoreSurface, &formatCount, formats);
     bool formatFound = false;
     for (int i = 0; i < formatCount; ++i) {
@@ -129,12 +133,15 @@ void ceCoreFindPhysicalDevice() {
     if (!formatSupported) {
         VULKAN_ERROR("No swapchain format supported by surface");
     }
+
+    free(surfaceFormats);
+    free(formats);
 }
 
 void ceCoreFindGfxQueue() {
     uint32_t queueFamilyCount = 0;
     vkGetPhysicalDeviceQueueFamilyProperties2(ceCorePhysicalDevice, &queueFamilyCount, VK_NULL_HANDLE);
-    VkQueueFamilyProperties2 queueFamilyProperties[queueFamilyCount];
+    VkQueueFamilyProperties2 *queueFamilyProperties = malloc(queueFamilyCount * sizeof(VkQueueFamilyProperties2));
     for (int i = 0; i < queueFamilyCount; ++i) {
         queueFamilyProperties[i] = (VkQueueFamilyProperties2){ 
             .sType = VK_STRUCTURE_TYPE_QUEUE_FAMILY_PROPERTIES_2 
@@ -152,6 +159,8 @@ void ceCoreFindGfxQueue() {
         }
     }
     VULKAN_ERROR("Cannot find graphics queue");
+
+    free(queueFamilyProperties);
 }
 
 void ceCoreCreateDevice() {

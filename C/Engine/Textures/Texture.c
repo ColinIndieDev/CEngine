@@ -186,7 +186,7 @@ void ceTextureUpdateDescriptorSet(CeTexture *self, CeDescriptorSet *set, uint32_
 }
 
 void ceTextureUpdateDescriptorSetDescriptorArray(CeTexture *textures, uint32_t nTextures, CeDescriptorSet *set, uint32_t binding) {
-    VkDescriptorImageInfo imageInfos[nTextures];
+    VkDescriptorImageInfo *imageInfos = malloc(nTextures * sizeof(VkDescriptorImageInfo));
     for (int i = 0; i < nTextures; ++i) {
         imageInfos[i] = (VkDescriptorImageInfo) {
             .sampler        = textures[i].sampler,
@@ -204,6 +204,8 @@ void ceTextureUpdateDescriptorSetDescriptorArray(CeTexture *textures, uint32_t n
         .pImageInfo         = imageInfos
     };
     vkUpdateDescriptorSets(ceCoreDevice, 1, &writeDescriptor, 0, VK_NULL_HANDLE);
+
+    free(imageInfos);
 }
 #pragma endregion
 
@@ -329,13 +331,14 @@ CeTexture ceTextureCreateArray(const char **paths, uint32_t nPaths, VkFilter fil
     texture.layers = nPaths;
 
     int width = 0, height = 0, channels = 0;
-    uint8_t *facePixels[texture.layers];
+    uint8_t **facePixels = malloc(texture.layers * sizeof(uint8_t *));
     for (int i = 0; i < nPaths; ++i) {
         int w = 0, h = 0;
         facePixels[i] = stbi_load(paths[i], &w, &h, &channels, STBI_rgb_alpha);
         FlipImageHorizontal(facePixels[i], w, h, STBI_rgb_alpha);
         if (!facePixels[i]) {
             stbi_image_free(facePixels[i]);
+            free(facePixels);
             VULKAN_ERROR("Cannot load image at \'%s\'", paths[i]);
         }
         if (i == 0) {
@@ -345,9 +348,12 @@ CeTexture ceTextureCreateArray(const char **paths, uint32_t nPaths, VkFilter fil
             for (int j = 0; j < nPaths; ++j) {
                 stbi_image_free(facePixels[j]);
             }
+            free(facePixels);
             VULKAN_ERROR("Cubemap face texture size mismatch at \'%s\'", paths[i]);
         }
     }
+
+    free(facePixels);
 
     texture.width = width;
     texture.height = height;
@@ -666,7 +672,7 @@ void CopyStagingBufferToCubemap(VkCommandBuffer commandBuffer, VkBuffer buffer, 
 
 void CopyStagingBufferToArray(VkCommandBuffer commandBuffer, VkBuffer buffer, VkImage image, uint32_t width, uint32_t height, VkDeviceSize imageSize, 
                               uint32_t layers) {
-    VkBufferImageCopy regions[layers];
+    VkBufferImageCopy *regions = malloc(layers * sizeof(VkBufferImageCopy));
     for (int i = 0; i < layers; ++i) {
         regions[i] = (VkBufferImageCopy) {
             .bufferOffset       = i * imageSize,
@@ -691,6 +697,8 @@ void CopyStagingBufferToArray(VkCommandBuffer commandBuffer, VkBuffer buffer, Vk
         };
     }
     vkCmdCopyBufferToImage(commandBuffer, buffer, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, layers, regions);
+
+    free(regions);
 }
 
 void UploadTexture(CeTexture *texture, VkBuffer stagingBuffer) {

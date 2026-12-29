@@ -23,5 +23,7 @@ void ceDescriptorSetDestroy (CeDescriptorSet *self);
 VkDescriptorSetLayout ceDescriptorSetCreateSamplerLayout(uint32_t *descriptorsPerBinding, uint32_t nBindings, bool lastVariadic);
 VkDescriptorSetLayout ceDescriptorSetCreateUBOLayout    (uint32_t nDescriptors, uint32_t nBindings, VkShaderStageFlags flags);
 
+void ceDescriptorSetLayoutDestroy(VkDescriptorSetLayout layout);
+
 // Bind all descriptor sets
 void ceDescriptorSetBind(CeDescriptorSet *sets, uint32_t nSets);
