@@ -14,6 +14,6 @@ void main() {
     vec3 color  = pc.color.rgb * (glow * 0.5 + core * 1.5);
     float alpha = pc.color.a * glow;
 
-    if (alpha < 0.01) discard;
+    if (alpha < 0.9) discard;
     outColor = vec4(color, alpha);
 }
