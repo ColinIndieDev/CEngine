@@ -5,11 +5,11 @@
 #include <Core/VulkanEngine.h>
 
 void ceSunDraw(CeShader *shader, CeCamera *camera, mat4s projection, vec3s lightDirection, vec4s color,
-               uint32_t vertexPcSize, uint32_t fragmentPcSize) {
+               uint32_t vertexPcSize, uint32_t fragmentPcSize, uint32_t nColorAttachments) {
     ceShaderBind(shader);
     ceDepthMask(VK_FALSE);
     ceDepthFunc(VK_COMPARE_OP_LESS_OR_EQUAL);
-    ceBlend(VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE);
+    ceBlend(VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE, nColorAttachments);
 
     {
         typedef struct {
@@ -40,5 +40,5 @@ void ceSunDraw(CeShader *shader, CeCamera *camera, mat4s projection, vec3s light
     ceShaderUnbind(shader);
     ceDepthMask(VK_TRUE);
     ceDepthFunc(VK_COMPARE_OP_LESS);
-    ceBlend(VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA);
+    ceBlend(VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, nColorAttachments);
 }

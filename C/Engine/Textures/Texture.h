@@ -34,3 +34,6 @@ CeTexture ceTextureCreateArray          (const char **paths,    uint32_t nPaths,
 CeTexture ceTextureCreateColorAttachment(uint32_t width, uint32_t height, VkFormat format);
 CeTexture ceTextureCreateDepthAttachment(uint32_t width, uint32_t height, uint32_t layers, VkFormat format, bool useSampler, 
                                          VkFilter filter, VkBool32 compare, VkCompareOp compareOp);
+CeTexture ceTextureCreateColorAttachmentMultisample4(uint32_t width, uint32_t height, VkFormat format, bool useSampler);
+CeTexture ceTextureCreateDepthAttachmentMultisample4(uint32_t width, uint32_t height, uint32_t layers, VkFormat format, bool useSampler, 
+                                         VkFilter filter, VkBool32 compare, VkCompareOp compareOp);

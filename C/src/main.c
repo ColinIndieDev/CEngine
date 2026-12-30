@@ -1,4 +1,3 @@
-#include "Effects/Shadow.h"
 #define CGLM_FORCE_DEPTH_ZERO_TO_ONE
 #include <cglm/struct.h>
 #include <cglm/struct/clipspace/persp_rh_zo.h>
@@ -8,8 +7,9 @@
 #include <Core/Window.h>
 #include <Core/VulkanEngine.h>
 #include <Core/Shader.h>
-#include <Buffers/Buffers.h>
 #include <Core/DescriptorSet.h>
+#include <Buffers/Buffers.h>
+#include <Effects/Shadow.h>
 #include <Environment/Skybox.h>
 #include <Environment/Sun.h>
 #include <Objects/Model.h>
@@ -49,14 +49,13 @@ typedef struct {
 
 mat4s perspective;
 bool mouseLocked = false;
+bool useMssa = true;
 CeCamera camera = CE_CAMERA_INITIALIZER;
 CeShader cubemapShader;
 CeShader sunShader;
 CeShader modelShader;
 CeShader hdrShader;
 CeShader depthmapShader;
-CeShader occlusionSunShader;
-CeShader occlusionModelShader;
 // Samplers DS:
 // Binding 0 -> sampler2DCube (skybox)
 // Binding 1 -> sampler (hdr attachment)
@@ -75,7 +74,9 @@ CeUniformBuffer hdrUBO = CE_UNIFORM_BUFFER_INITIALIZER;
 CeModel model = CE_MODEL_INITIALIZER;
 CeSkybox skybox = CE_SKYBOX_INITIALIZER;
 CeTexture hdrColorAttachment = CE_TEXTURE_INITIALIZER, hdrDepthAttachment = CE_TEXTURE_INITIALIZER;
-CeTexture occlusionColorAttachment = CE_TEXTURE_INITIALIZER, occlusionDepthAttachment = CE_TEXTURE_INITIALIZER;
+CeTexture occlusionColorAttachment = CE_TEXTURE_INITIALIZER;
+CeTexture multisampleHdrColorAttachment = CE_TEXTURE_INITIALIZER, multisampleHdrDepthAttachment = CE_TEXTURE_INITIALIZER;
+CeTexture multisampleOcclusionColorAttachment = CE_TEXTURE_INITIALIZER;
 vec3s lightDirection = {
     .x = -1.0f, 
     .y = -1.0f, 
@@ -97,11 +98,17 @@ void onResize(uint32_t width, uint32_t height) {
     hdrDepthAttachment = ceTextureCreateDepthAttachment(width, height, 1, VK_FORMAT_D32_SFLOAT, false, VK_FILTER_NEAREST, VK_FALSE, VK_COMPARE_OP_ALWAYS);
     ceTextureUpdateDescriptorSet(&hdrColorAttachment, &samplersDs, 1);
 
+    ceTextureDestroy(&multisampleHdrColorAttachment);
+    ceTextureDestroy(&multisampleHdrDepthAttachment);
+    multisampleHdrColorAttachment = ceTextureCreateColorAttachmentMultisample4(width, height, VK_FORMAT_R16G16B16A16_SFLOAT, false);
+    multisampleHdrDepthAttachment = ceTextureCreateDepthAttachmentMultisample4(width, height, 1, VK_FORMAT_D32_SFLOAT, false, VK_FILTER_NEAREST, VK_FALSE, VK_COMPARE_OP_ALWAYS);
+
     ceTextureDestroy(&occlusionColorAttachment);
-    ceTextureDestroy(&occlusionDepthAttachment);
     occlusionColorAttachment = ceTextureCreateColorAttachment(width, height, VK_FORMAT_R8G8B8A8_UNORM);
-    occlusionDepthAttachment = ceTextureCreateDepthAttachment(width, height, 1, VK_FORMAT_D32_SFLOAT, false, VK_FILTER_NEAREST, VK_FALSE, VK_COMPARE_OP_ALWAYS);
     ceTextureUpdateDescriptorSet(&occlusionColorAttachment, &samplersDs, 3);
+
+    ceTextureDestroy(&multisampleOcclusionColorAttachment);
+    multisampleOcclusionColorAttachment = ceTextureCreateColorAttachmentMultisample4(width, height, VK_FORMAT_R8G8B8A8_UNORM, false);
 }
 
 void cursorPosCallback(GLFWwindow *window, double xPosIn, double yPosIn) {
@@ -136,6 +143,9 @@ void cursorPosCallback(GLFWwindow *window, double xPosIn, double yPosIn) {
 void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods) {
     if (key == GLFW_KEY_T && action == GLFW_PRESS) {
         mouseLocked = !mouseLocked;
+    }
+    if (key == GLFW_KEY_M && action == GLFW_PRESS) {
+        useMssa = !useMssa;
     }
 }
 
@@ -183,8 +193,6 @@ void Cleanup() {
     ceShaderDestroy(&sunShader);
     ceShaderDestroy(&modelShader);
     ceShaderDestroy(&hdrShader);
-    ceShaderDestroy(&occlusionSunShader);
-    ceShaderDestroy(&occlusionModelShader);
     ceShaderDestroy(&depthmapShader);
     ceSkyboxDestroy(&skybox);
     ceModelDestroy(&model);
@@ -194,7 +202,9 @@ void Cleanup() {
     ceTextureDestroy(&hdrColorAttachment);
     ceTextureDestroy(&hdrDepthAttachment);
     ceTextureDestroy(&occlusionColorAttachment);
-    ceTextureDestroy(&occlusionDepthAttachment);
+    ceTextureDestroy(&multisampleHdrColorAttachment);
+    ceTextureDestroy(&multisampleHdrDepthAttachment);
+    ceTextureDestroy(&multisampleOcclusionColorAttachment);
     ceDescriptorSetLayoutDestroy(samplersDsl);
     ceDescriptorSetLayoutDestroy(ubosDsl);
     ceDescriptorSetDestroy(&samplersDs);
@@ -211,9 +221,6 @@ void InitShaders(VkPushConstantRange *pcRanges, uint32_t nPcRanges, VkDescriptor
     ceShaderCreate(&sunShader,      SHADER_PATH(sunShader),         pcRanges, 2, sls, SLS_SIZE);
     ceShaderCreate(&modelShader,    SHADER_PATH(modelShader),       pcRanges, 2, sls, SLS_SIZE);
     ceShaderCreate(&hdrShader,      SHADER_PATH(hdrShader),         pcRanges, 2, sls, SLS_SIZE);
-
-    ceShaderCreate(&occlusionSunShader,     "shaders/sunShader.vert",               "shaders/occlusion/sunShader.frag",   pcRanges, 2, sls, SLS_SIZE);
-    ceShaderCreate(&occlusionModelShader,   "shaders/occlusion/modelShader.vert",   "shaders/occlusion/modelShader.frag", pcRanges, 2, sls, SLS_SIZE);
 
     ceShaderCreateGeom(&depthmapShader, SHADER_GEOM_PATH(depthmapShader), pcRanges, 2, sls, SLS_SIZE);
 }
@@ -245,23 +252,6 @@ void HandleInputs() {
     }
 }
 
-void OcclusionRender() {
-    ceTransitionLayout(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                       VK_IMAGE_ASPECT_COLOR_BIT, occlusionColorAttachment.img);
-    ceTransitionLayout(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-                       VK_IMAGE_ASPECT_DEPTH_BIT, occlusionDepthAttachment.img);
-    ceBeginRenderingCustom(&occlusionColorAttachment, &occlusionDepthAttachment, (vec4s){0, 0, 0, 1});
-
-    ceShaderBind(&occlusionModelShader);
-    ceModelDraw(&model, &occlusionModelShader, perspective, ceCameraGetViewMat(&camera), VERTEX_SHADER_PC_SIZE);
-
-    ceSunDraw(&occlusionSunShader, &camera, perspective, lightDirection, (vec4s){1, 1, 0.3f, 1}, VERTEX_SHADER_PC_SIZE, FRAGMENT_SHADER_PC_SIZE);
-
-    ceEndRenderingCustom();
-    ceTransitionLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                       VK_IMAGE_ASPECT_COLOR_BIT, occlusionColorAttachment.img);
-}
-
 void DethmapRender() {
     ceTransitionLayout(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
                        VK_IMAGE_ASPECT_DEPTH_BIT, ceShadowDepthMaps.img);
@@ -269,7 +259,7 @@ void DethmapRender() {
     ceShadowUploadLSMatrices(shadowCascadeLevels, 4, perspective, ceCameraGetViewMat(&camera), glms_normalize(glms_vec3_scale(lightDirection, -1)), 
                              CAMERA_NEAR, CAMERA_FAR, (float)ceWindowWidth / ceWindowHeight, camera.fov);
 
-    ceBeginRenderingCustom(NULL, &ceShadowDepthMaps, (vec4s){0, 0, 0, 1});
+    ceBeginRenderingCustom(NULL, 0, &ceShadowDepthMaps, (vec4s){0, 0, 0, 1});
 
     ceShaderBind(&depthmapShader);
     ceCullMode(VK_CULL_MODE_NONE);
@@ -289,6 +279,16 @@ void OffRender() {
     ceTransitionLayout(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
                        VK_IMAGE_ASPECT_DEPTH_BIT, hdrDepthAttachment.img);
 
+    ceTransitionLayout(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                       VK_IMAGE_ASPECT_COLOR_BIT, multisampleHdrColorAttachment.img);
+    ceTransitionLayout(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                       VK_IMAGE_ASPECT_DEPTH_BIT, multisampleHdrDepthAttachment.img);
+
+    ceTransitionLayout(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                       VK_IMAGE_ASPECT_COLOR_BIT, occlusionColorAttachment.img);
+
+    ceTransitionLayout(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                       VK_IMAGE_ASPECT_COLOR_BIT, multisampleOcclusionColorAttachment.img);
     {
         ModelUBO data = {
             .dirLight =  {
@@ -310,17 +310,32 @@ void OffRender() {
         ceUniformBufferUploadData(&modelUBO, &data, sizeof(ModelUBO));
     }
 
-    ceBeginRenderingCustom(&hdrColorAttachment, &hdrDepthAttachment, (vec4s){0, 0, 0, 1});
+    CeTexture colorAttachments[2] = {
+        hdrColorAttachment,
+        occlusionColorAttachment
+    };
+    CeTexture multisampleColorAttachments[2] = {
+        multisampleHdrColorAttachment,
+        multisampleOcclusionColorAttachment
+    };
+    if (useMssa) {
+        ceBeginRenderingCustomMultisample4(colorAttachments, multisampleColorAttachments, 2, &hdrDepthAttachment, &multisampleHdrDepthAttachment, (vec4s){0, 0, 0, 1});
+    } else {
+        ceBeginRenderingCustom(colorAttachments, 2, &hdrDepthAttachment, (vec4s){0, 0, 0, 1});
+    }
 
     ceShaderBind(&modelShader);
     ceModelDraw(&model, &modelShader, perspective, ceCameraGetViewMat(&camera), VERTEX_SHADER_PC_SIZE);
 
     ceSkyboxDraw(&skybox, &cubemapShader, &camera, perspective, VERTEX_SHADER_PC_SIZE);
-    ceSunDraw(&sunShader, &camera, perspective, lightDirection, (vec4s){1, 1, 0.3f, 1}, VERTEX_SHADER_PC_SIZE, FRAGMENT_SHADER_PC_SIZE);
+    ceSunDraw(&sunShader, &camera, perspective, lightDirection, (vec4s){1, 1, 0.3f, 1}, VERTEX_SHADER_PC_SIZE, FRAGMENT_SHADER_PC_SIZE, 2);
 
     ceEndRenderingCustom();
     ceTransitionLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                        VK_IMAGE_ASPECT_COLOR_BIT, hdrColorAttachment.img);
+
+    ceTransitionLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                       VK_IMAGE_ASPECT_COLOR_BIT, occlusionColorAttachment.img);
 }
 
 void HDRRender() {
@@ -361,9 +376,13 @@ int main(void) {
     hdrDepthAttachment = ceTextureCreateDepthAttachment(ceWindowWidth, ceWindowHeight, 1, VK_FORMAT_D32_SFLOAT, false, VK_FILTER_NEAREST, VK_FALSE, VK_COMPARE_OP_ALWAYS);
     ceTextureUpdateDescriptorSet(&hdrColorAttachment, &samplersDs, 1);
 
+    multisampleHdrColorAttachment = ceTextureCreateColorAttachmentMultisample4(ceWindowWidth, ceWindowHeight, VK_FORMAT_R16G16B16A16_SFLOAT, false);
+    multisampleHdrDepthAttachment = ceTextureCreateDepthAttachmentMultisample4(ceWindowWidth, ceWindowHeight, 1, VK_FORMAT_D32_SFLOAT, false, VK_FILTER_NEAREST, VK_FALSE, VK_COMPARE_OP_ALWAYS);
+
     occlusionColorAttachment = ceTextureCreateColorAttachment(ceWindowWidth, ceWindowHeight, VK_FORMAT_R8G8B8A8_UNORM);
-    occlusionDepthAttachment = ceTextureCreateDepthAttachment(ceWindowWidth, ceWindowHeight, 1, VK_FORMAT_D32_SFLOAT, false, VK_FILTER_NEAREST, VK_FALSE, VK_COMPARE_OP_ALWAYS);
     ceTextureUpdateDescriptorSet(&occlusionColorAttachment, &samplersDs, 3);
+
+    multisampleOcclusionColorAttachment = ceTextureCreateColorAttachmentMultisample4(ceWindowWidth, ceWindowHeight, VK_FORMAT_R8G8B8A8_UNORM, false);
 
     ceUniformBufferInit(&modelUBO, sizeof(ModelUBO));
     ceUniformBufferUpdateDescriptorSet(&modelUBO, &ubosDs, 0);
@@ -399,7 +418,6 @@ int main(void) {
         ceDescriptorSetBind((CeDescriptorSet[2]){samplersDs, ubosDs}, 2);
 
         DethmapRender();
-        OcclusionRender();
         OffRender();
         HDRRender();
 
@@ -408,7 +426,7 @@ int main(void) {
 
         ceWindowEnd();
 
-        fprintf(stderr, "Frames per second: %u\n", ceWindowFps);
+        // fprintf(stderr, "Frames per second: %u\n", ceWindowFps);
     }
     Cleanup();
 }

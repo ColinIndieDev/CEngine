@@ -3,6 +3,7 @@
 #extension GL_EXT_nonuniform_qualifier : require
 
 layout (location = 0) out vec4 outColor;
+layout (location = 1) out vec4 outOcclusion;
 
 layout (location = 0) in vec2 inUv;
 layout (location = 1) in flat uint inSamplerIdx;
@@ -13,7 +14,7 @@ layout (location = 5) in vec3 inT;
 layout (location = 6) in vec3 inB;
 layout (location = 7) in vec3 inN;
 
-layout (set = 0, binding = 2) uniform sampler2DArray uShadowMap;
+layout (set = 0, binding = 2) uniform sampler2DArrayShadow uShadowMap;
 layout (set = 0, binding = 4) uniform sampler2D uSamplers[];
 
 struct DirLight {
@@ -44,6 +45,23 @@ vec3 toLinear(vec3 srgb) {
     vec3 lower  = srgb / vec3(12.92);
     return mix(higher, lower, cutoff);
 }
+
+const vec2 poissonDisk[12] = vec2[](
+    vec2(-0.94201624, -0.39906216),
+    vec2( 0.94558609, -0.76890725),
+    vec2(-0.094184101,-0.92938870),
+    vec2( 0.34495938,  0.29387760),
+    vec2(-0.91588581,  0.45771432),
+    vec2(-0.81544232, -0.87912464),
+    vec2(-0.38277543,  0.27676845),
+    vec2( 0.97480308,  0.26034433),
+    vec2( 0.90638247, -0.42559391),
+    vec2( 0.26877449, -0.26860061),
+    vec2( 0.98877559, -0.11996341),
+    vec2(-0.78048752,  0.22820008)
+);
+
+#define PCF_SAMPLES 12
 
 float calculateShadow(vec3 lightDir) {
     vec4 vsFragPos = ubo.view * vec4(inFragPos, 1.0);
@@ -78,24 +96,31 @@ float calculateShadow(vec3 lightDir) {
     }
 
     vec3 normal = normalize(inNormal);
-    float bias = 0.001;
 
-    float shadow = 0.0;
+    float NdotL = max(dot(normal, lightDir), 0.0);
+    float normalBias = 0.0005 * (1.0 - NdotL);
+
+    vec3 biasedWPos = inFragPos + normal * normalBias;
+
+    lsFragPos = lsUbo.lsMatrices[layer] * vec4(biasedWPos, 1.0);
+    projCoords = lsFragPos.xyz / lsFragPos.w;
+    projCoords.xy = projCoords.xy * 0.5 + 0.5;
+
+    float depthBias = 0.0005 * (1.0 + 2.0 * (1.0 - NdotL));
+
+    float referenceDepth = projCoords.z - depthBias;
+
+    float visibility = 0.0;
     vec2 texel = 1.0 / vec2(textureSize(uShadowMap, 0));
-    for(int x = -1; x <= 1; ++x) {
-        for(int y = -1; y <= 1; ++y) {
-            vec2 sampleUv = clamp(
-                projCoords.xy + vec2(x, y) * texel,
-                texel * 0.5,
-                vec2(1.0) - texel * 0.5
-            );
-            float pcf = texture(uShadowMap, vec3(sampleUv, layer)).r;
-            shadow += (curDepth - bias) > pcf ? 1.0 : 0.0;
-        }
-    }
-    shadow /= 9.0;
+    for (int i = 0; i < PCF_SAMPLES; ++i) {
+        vec2 off = poissonDisk[i] * texel * 1.5;
+        vec2 sampleUv = projCoords.xy + off;
 
-    return shadow;
+        visibility += texture(uShadowMap, vec4(sampleUv, layer, referenceDepth));
+    }
+    visibility /= float(PCF_SAMPLES);
+
+    return 1.0 - visibility;
 }
 
 void main() {
@@ -120,4 +145,6 @@ void main() {
     float shadow = calculateShadow(lightDir);
     vec3 result = ambient + (1.0 - shadow) * (diffuse + specular);
     outColor = vec4(result, color.a);
+
+    outOcclusion = vec4(0, 0, 0, 1);
 }

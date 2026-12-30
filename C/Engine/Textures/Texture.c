@@ -600,6 +600,77 @@ CeTexture ceTextureCreateColorAttachment(uint32_t width, uint32_t height, VkForm
 
     return texture;
 }
+
+CeTexture ceTextureCreateColorAttachmentMultisample4(uint32_t width, uint32_t height, VkFormat format, bool useSampler) {
+    CeTexture texture = CE_TEXTURE_INITIALIZER;
+
+    texture.width = width;
+    texture.height = height;
+    texture.fmt = format;
+
+    VkImageUsageFlags usage = useSampler ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT : 
+                                           VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+    VkImageCreateInfo imageCreateInfo = {
+        .sType          = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .imageType      = VK_IMAGE_TYPE_2D,
+        .format         = format,
+        .extent         = {
+            .width  = (uint32_t)width,
+            .height = (uint32_t)height,
+            .depth  = 1,
+        },
+        .mipLevels      = 1,
+        .arrayLayers    = 1,
+        .samples        = VK_SAMPLE_COUNT_4_BIT,
+        .tiling         = VK_IMAGE_TILING_OPTIMAL,
+        .usage          = usage,
+        .sharingMode    = VK_SHARING_MODE_EXCLUSIVE,
+        .initialLayout  = VK_IMAGE_LAYOUT_UNDEFINED,
+    };
+    VmaAllocationCreateInfo allocationCreateInfo = {
+        .flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT,
+        .usage = VMA_MEMORY_USAGE_AUTO
+    };
+    VULKAN_CHECK_RESULT(vmaCreateImage(ceCoreAllocator, &imageCreateInfo, &allocationCreateInfo, &texture.img, &texture.alloc, VK_NULL_HANDLE), 
+                        "Cannot create image");
+
+    VkImageViewCreateInfo viewCreateInfo = {
+        .sType              = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+        .image              = texture.img,
+        .viewType           = VK_IMAGE_VIEW_TYPE_2D,
+        .format             = format,
+        .subresourceRange   = {
+            .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
+            .baseMipLevel   = 0,
+            .levelCount     = 1,
+            .baseArrayLayer = 0,
+            .layerCount     = 1
+        }
+    };
+    VULKAN_CHECK_RESULT(vkCreateImageView(ceCoreDevice, &viewCreateInfo, VK_NULL_HANDLE, &texture.view), "Cannot create image view");
+
+    VkSamplerCreateInfo samplerCreateInfo = {
+        .sType                      = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+        .magFilter                  = VK_FILTER_LINEAR,
+        .minFilter                  = VK_FILTER_LINEAR,
+        .mipmapMode                 = VK_SAMPLER_MIPMAP_MODE_LINEAR,
+        .addressModeU               = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+        .addressModeV               = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+        .addressModeW               = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+        .mipLodBias                 = 0.0f,
+        .anisotropyEnable           = VK_FALSE,
+        .maxAnisotropy              = 1.0f,
+        .compareEnable              = VK_FALSE,
+        .compareOp                  = VK_COMPARE_OP_ALWAYS,
+        .minLod                     = 0.0f,
+        .maxLod                     = 0.0f,
+        .borderColor                = VK_BORDER_COLOR_INT_OPAQUE_BLACK,
+        .unnormalizedCoordinates =  VK_FALSE
+    };
+    VULKAN_CHECK_RESULT(vkCreateSampler(ceCoreDevice, &samplerCreateInfo, VK_NULL_HANDLE, &texture.sampler), "Cannot create texture sampler");
+
+    return texture;
+}
 #pragma endregion
 
 #pragma region Depth Attachment
@@ -626,6 +697,80 @@ CeTexture ceTextureCreateDepthAttachment(uint32_t width, uint32_t height, uint32
         .mipLevels      = 1,
         .arrayLayers    = layers,
         .samples        = VK_SAMPLE_COUNT_1_BIT,
+        .tiling         = VK_IMAGE_TILING_OPTIMAL,
+        .usage          = usage,
+        .sharingMode    = VK_SHARING_MODE_EXCLUSIVE,
+        .initialLayout  = VK_IMAGE_LAYOUT_UNDEFINED,
+    };
+    VmaAllocationCreateInfo allocationCreateInfo = {
+        .flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT,
+        .usage = VMA_MEMORY_USAGE_AUTO
+    };
+    VULKAN_CHECK_RESULT(vmaCreateImage(ceCoreAllocator, &imageCreateInfo, &allocationCreateInfo, &texture.img, &texture.alloc, VK_NULL_HANDLE), 
+                        "Cannot create image");
+
+    VkImageViewCreateInfo viewCreateInfo = {
+        .sType              = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+        .image              = texture.img,
+        .viewType           = layers == 1 ? VK_IMAGE_VIEW_TYPE_2D : VK_IMAGE_VIEW_TYPE_2D_ARRAY,
+        .format             = format,
+        .subresourceRange   = {
+            .aspectMask     = VK_IMAGE_ASPECT_DEPTH_BIT,
+            .baseMipLevel   = 0,
+            .levelCount     = 1,
+            .baseArrayLayer = 0,
+            .layerCount     = layers
+        }
+    };
+    VULKAN_CHECK_RESULT(vkCreateImageView(ceCoreDevice, &viewCreateInfo, VK_NULL_HANDLE, &texture.view), "Cannot create image view");
+
+    VkSamplerCreateInfo samplerCreateInfo = {
+        .sType                      = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+        .magFilter                  = filter,
+        .minFilter                  = filter,
+        .mipmapMode                 = VK_SAMPLER_MIPMAP_MODE_LINEAR,
+        // Assuming if using multiple textures then for CSM and therefore CLAMP_TO_BORDER
+        .addressModeU               = layers == 1 ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER,
+        .addressModeV               = layers == 1 ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER,
+        .addressModeW               = layers == 1 ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER,
+        .mipLodBias                 = 0.0f,
+        .anisotropyEnable           = VK_FALSE,
+        .maxAnisotropy              = 1.0f,
+        .compareEnable              = compare,
+        .compareOp                  = compareOp,
+        .minLod                     = 0.0f,
+        .maxLod                     = 0.0f,
+        .borderColor                = VK_BORDER_COLOR_INT_OPAQUE_BLACK,
+        .unnormalizedCoordinates    = VK_FALSE
+    };
+    VULKAN_CHECK_RESULT(vkCreateSampler(ceCoreDevice, &samplerCreateInfo, VK_NULL_HANDLE, &texture.sampler), "Cannot create texture sampler");
+
+    return texture;
+}
+
+CeTexture ceTextureCreateDepthAttachmentMultisample4(uint32_t width, uint32_t height, uint32_t layers, VkFormat format, bool useSampler, 
+                                         VkFilter filter, VkBool32 compare, VkCompareOp compareOp) {
+    CeTexture texture = CE_TEXTURE_INITIALIZER;
+    texture.layers = layers;
+
+    texture.width = width;
+    texture.height = height;
+    texture.fmt= format;
+
+    VkImageUsageFlags usage = useSampler ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT : 
+                                           VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
+    VkImageCreateInfo imageCreateInfo = {
+        .sType          = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .imageType      = VK_IMAGE_TYPE_2D,
+        .format         = format,
+        .extent         = {
+            .width  = (uint32_t)width,
+            .height = (uint32_t)height,
+            .depth  = 1,
+        },
+        .mipLevels      = 1,
+        .arrayLayers    = layers,
+        .samples        = VK_SAMPLE_COUNT_4_BIT,
         .tiling         = VK_IMAGE_TILING_OPTIMAL,
         .usage          = usage,
         .sharingMode    = VK_SHARING_MODE_EXCLUSIVE,

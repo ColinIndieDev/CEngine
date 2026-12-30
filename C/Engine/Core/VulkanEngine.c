@@ -226,16 +226,22 @@ void ceDepthClamp(uint32_t enable) {
     vkCmdSetDepthClampEnableEXT(ceCoreCurFrameResource->cmdBuf, enable);
 }
 
-void ceBlend(VkBlendFactor srcFactor, VkBlendFactor dstFactor) {
-    VkColorBlendEquationEXT blendEquation = {
-        .srcColorBlendFactor    = srcFactor,
-        .dstColorBlendFactor    = dstFactor,
-        .colorBlendOp           = VK_BLEND_OP_ADD,
-        .srcAlphaBlendFactor    = srcFactor,
-        .dstAlphaBlendFactor    = dstFactor,
-        .alphaBlendOp           = VK_BLEND_OP_ADD
-    };
-    vkCmdSetColorBlendEquationEXT(ceCoreCurFrameResource->cmdBuf, 0, 1, &blendEquation);
+void ceBlend(VkBlendFactor srcFactor, VkBlendFactor dstFactor, uint32_t nColorAttachments) {
+    VkColorBlendEquationEXT *blendEquations = malloc(nColorAttachments * sizeof(VkColorBlendEquationEXT));
+    for (int i = 0; i < nColorAttachments; ++i) {
+        blendEquations[i] = (VkColorBlendEquationEXT){
+            .srcColorBlendFactor    = srcFactor,
+            .dstColorBlendFactor    = dstFactor,
+            .colorBlendOp           = VK_BLEND_OP_ADD,
+            .srcAlphaBlendFactor    = srcFactor,
+            .dstAlphaBlendFactor    = dstFactor,
+            .alphaBlendOp           = VK_BLEND_OP_ADD
+        };
+    }
+
+    vkCmdSetColorBlendEquationEXT(ceCoreCurFrameResource->cmdBuf, 0, nColorAttachments, blendEquations);
+
+    free(blendEquations);
 }
 
 void ceCullMode(uint32_t mode) {
@@ -486,23 +492,138 @@ void ceBeginRenderingSwapchain(vec4s clearColor) {
     vkCmdSetVertexInputEXT(ceCoreCurFrameResource->cmdBuf, 0, VK_NULL_HANDLE, 0, VK_NULL_HANDLE);
 }
 
-void ceBeginRenderingCustom(void *colorAttachmentVoid, void *depthAttachmentVoid, vec4s clearColor) {
-    // Crazy C shit going on here
-    CeTexture *colorAttachment = (CeTexture *)colorAttachmentVoid;
-    CeTexture *depthAttachment = (CeTexture *)depthAttachmentVoid;
-
+void ceBeginRenderingSwapchainMultisample4(void *msColorAttachment, void *msDepthAttachment, vec4s clearColor) {
     VkRenderingAttachmentInfo colorAttachmentInfo = {
-        .sType          = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-        .imageView      = colorAttachment ? colorAttachment->view : VK_NULL_HANDLE,
-        .imageLayout    = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-        .loadOp         = VK_ATTACHMENT_LOAD_OP_CLEAR,
-        .storeOp        = VK_ATTACHMENT_STORE_OP_STORE,
-        .clearValue     = { 
+        .sType                  = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+        .imageView              = ((CeTexture *)msColorAttachment)->view,
+        .imageLayout            = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        .resolveMode            = VK_RESOLVE_MODE_AVERAGE_BIT,
+        .resolveImageView       = ceCoreSwapchain.views[ceCoreCurImgIdx],
+        .resolveImageLayout     = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        .loadOp                 = VK_ATTACHMENT_LOAD_OP_CLEAR,
+        .storeOp                = VK_ATTACHMENT_STORE_OP_STORE,
+        .clearValue             = { 
             .color = { 
                 { clearColor.r, clearColor.g, clearColor.b, clearColor.a } 
             } 
         }
     };
+    VkRenderingAttachmentInfo depthAttachmentInfo = {
+        .sType                  = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+        .imageView              = ((CeTexture *)msDepthAttachment)->view,
+        .imageLayout            = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+        .resolveMode            = VK_RESOLVE_MODE_AVERAGE_BIT,
+        .resolveImageView       = ceCoreSwapchainDepth.view,
+        .resolveImageLayout     = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+        .loadOp                 = VK_ATTACHMENT_LOAD_OP_CLEAR,
+        .storeOp                = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+        .clearValue             = { 
+            .depthStencil = { 
+                1.0f, 
+                0 
+            } 
+        }
+    };
+
+    VkRenderingInfo renderingInfo = {
+        .sType                  = VK_STRUCTURE_TYPE_RENDERING_INFO,
+        .renderArea             = {
+            .offset = { 
+                .x = 0, 
+                .y = 0 
+            },
+            .extent = { 
+                .width  = ceCoreSwapchain.width, 
+                .height = ceCoreSwapchain.height 
+            }
+        },
+        .layerCount             = 1,
+        .colorAttachmentCount   = 1,
+        .pColorAttachments      = &colorAttachmentInfo,
+        .pDepthAttachment       = &depthAttachmentInfo
+    };
+    vkCmdBeginRendering(ceCoreCurFrameResource->cmdBuf, &renderingInfo);
+
+    VkViewport viewport = {
+        .x          = 0, 
+        .y          = 0,
+        .width      = (float)ceCoreSwapchain.width,
+        .height     = (float)ceCoreSwapchain.height,
+        .minDepth   = 0.0f, 
+        .maxDepth   = 1.0f
+    };
+    VkRect2D scissor = {
+        .offset = { 
+            .x = 0, 
+            .y = 0 
+        },
+        .extent = { 
+            .width  = ceCoreSwapchain.width, 
+            .height = ceCoreSwapchain.height 
+        }
+    };
+    vkCmdSetViewportWithCountEXT(ceCoreCurFrameResource->cmdBuf, 1, &viewport);
+    vkCmdSetScissorWithCountEXT(ceCoreCurFrameResource->cmdBuf, 1, &scissor);
+
+    vkCmdSetPrimitiveTopologyEXT(ceCoreCurFrameResource->cmdBuf, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
+    vkCmdSetPrimitiveRestartEnableEXT(ceCoreCurFrameResource->cmdBuf, VK_FALSE);
+    vkCmdSetCullModeEXT(ceCoreCurFrameResource->cmdBuf, VK_CULL_MODE_BACK_BIT);
+    vkCmdSetFrontFaceEXT(ceCoreCurFrameResource->cmdBuf, VK_FRONT_FACE_COUNTER_CLOCKWISE);
+    vkCmdSetRasterizerDiscardEnableEXT(ceCoreCurFrameResource->cmdBuf, VK_FALSE);
+    vkCmdSetDepthClampEnableEXT(ceCoreCurFrameResource->cmdBuf, VK_FALSE);
+
+    vkCmdSetDepthTestEnableEXT(ceCoreCurFrameResource->cmdBuf, VK_TRUE);
+    vkCmdSetDepthWriteEnableEXT(ceCoreCurFrameResource->cmdBuf, VK_TRUE);
+    vkCmdSetDepthCompareOpEXT(ceCoreCurFrameResource->cmdBuf, VK_COMPARE_OP_LESS);
+    vkCmdSetStencilTestEnableEXT(ceCoreCurFrameResource->cmdBuf, VK_FALSE);
+    vkCmdSetDepthBiasEnableEXT(ceCoreCurFrameResource->cmdBuf, VK_FALSE);
+
+    vkCmdSetPolygonModeEXT(ceCoreCurFrameResource->cmdBuf, VK_POLYGON_MODE_FILL);
+    vkCmdSetRasterizationSamplesEXT(ceCoreCurFrameResource->cmdBuf, VK_SAMPLE_COUNT_4_BIT);
+    VkSampleMask sample_mask = 0xFFFFFFFF;
+    vkCmdSetSampleMaskEXT(ceCoreCurFrameResource->cmdBuf, VK_SAMPLE_COUNT_4_BIT, &sample_mask);
+    vkCmdSetAlphaToCoverageEnableEXT(ceCoreCurFrameResource->cmdBuf, VK_FALSE);
+    vkCmdSetAlphaToOneEnableEXT(ceCoreCurFrameResource->cmdBuf, VK_FALSE);
+
+    VkColorBlendEquationEXT blendEquation = {
+        .srcColorBlendFactor    = VK_BLEND_FACTOR_SRC_ALPHA,
+        .dstColorBlendFactor    = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+        .colorBlendOp           = VK_BLEND_OP_ADD,
+        .srcAlphaBlendFactor    = VK_BLEND_FACTOR_ONE,
+        .dstAlphaBlendFactor    = VK_BLEND_FACTOR_ZERO,
+        .alphaBlendOp           = VK_BLEND_OP_ADD
+    };
+    vkCmdSetColorBlendEquationEXT(ceCoreCurFrameResource->cmdBuf, 0, 1, &blendEquation);
+    VkColorComponentFlags colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    vkCmdSetColorWriteMaskEXT(ceCoreCurFrameResource->cmdBuf, 0, 1, &colorWriteMask);
+    VkBool32 blendEnabled = VK_TRUE;
+    vkCmdSetColorBlendEnableEXT(ceCoreCurFrameResource->cmdBuf, 0, 1, &blendEnabled);
+
+    // Prevent validation error because of vertex layout (since we do vertex pulling)
+    vkCmdSetVertexInputEXT(ceCoreCurFrameResource->cmdBuf, 0, VK_NULL_HANDLE, 0, VK_NULL_HANDLE);
+}
+
+void ceBeginRenderingCustom(void *colorAttachmentsVoid, uint32_t nColorAttachments, void *depthAttachmentVoid, vec4s clearColor) {
+    // Crazy C shit going on here
+    CeTexture *colorAttachments = (CeTexture *)colorAttachmentsVoid;
+    CeTexture *depthAttachment = (CeTexture *)depthAttachmentVoid;
+
+    VkRenderingAttachmentInfo *colorAttachmentInfos = malloc(nColorAttachments * sizeof(VkRenderingAttachmentInfo));
+    for (int i = 0; i < nColorAttachments; ++i) {
+        colorAttachmentInfos[i] = (VkRenderingAttachmentInfo){
+            .sType          = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+            .imageView      = colorAttachments ? colorAttachments[i].view : VK_NULL_HANDLE,
+            .imageLayout    = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            .loadOp         = VK_ATTACHMENT_LOAD_OP_CLEAR,
+            .storeOp        = VK_ATTACHMENT_STORE_OP_STORE,
+            .clearValue     = { 
+                .color = { 
+                    { clearColor.r, clearColor.g, clearColor.b, clearColor.a } 
+                } 
+            }
+        };
+    }
+
     VkRenderingAttachmentInfo depthAttachmentInfo = {
         .sType          = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
         .imageView      = depthAttachment->view,
@@ -525,16 +646,18 @@ void ceBeginRenderingCustom(void *colorAttachmentVoid, void *depthAttachmentVoid
                 .y = 0 
             },
             .extent = { 
-                .width  = colorAttachment ? colorAttachment->width : depthAttachment->width, 
-                .height = colorAttachment ? colorAttachment->height : depthAttachment->height
+                .width  = colorAttachments ? colorAttachments[0].width : depthAttachment->width, 
+                .height = colorAttachments ? colorAttachments[0].height : depthAttachment->height
             }
         },
         .layerCount             = depthAttachment->layers,
-        .colorAttachmentCount   = colorAttachment ? 1u : 0,
-        .pColorAttachments      = colorAttachment ? &colorAttachmentInfo : VK_NULL_HANDLE,
+        .colorAttachmentCount   = nColorAttachments,
+        .pColorAttachments      = colorAttachments ? colorAttachmentInfos : VK_NULL_HANDLE,
         .pDepthAttachment       = &depthAttachmentInfo
     };
     vkCmdBeginRendering(ceCoreCurFrameResource->cmdBuf, &renderingInfo);
+
+    free(colorAttachmentInfos);
 
     VkViewport viewport = {
         .x          = 0, 
@@ -577,19 +700,161 @@ void ceBeginRenderingCustom(void *colorAttachmentVoid, void *depthAttachmentVoid
     vkCmdSetAlphaToCoverageEnableEXT(ceCoreCurFrameResource->cmdBuf, VK_FALSE);
     vkCmdSetAlphaToOneEnableEXT(ceCoreCurFrameResource->cmdBuf, VK_FALSE);
 
-    VkColorBlendEquationEXT blendEquation = {
-        .srcColorBlendFactor    = VK_BLEND_FACTOR_SRC_ALPHA,
-        .dstColorBlendFactor    = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-        .colorBlendOp           = VK_BLEND_OP_ADD,
-        .srcAlphaBlendFactor    = VK_BLEND_FACTOR_ONE,
-        .dstAlphaBlendFactor    = VK_BLEND_FACTOR_ZERO,
-        .alphaBlendOp           = VK_BLEND_OP_ADD
+    uint32_t nAttachments = nColorAttachments == 0 ? 1 : nColorAttachments;
+    VkColorBlendEquationEXT *blendEquations = malloc(nAttachments * sizeof(VkColorBlendEquationEXT));
+    VkColorComponentFlags *colorWriteMasks = malloc(nAttachments * sizeof(VkColorComponentFlags));
+    VkBool32 *blendEnabled = malloc(nAttachments * sizeof(VkBool32));
+    for (int i = 0; i < nAttachments; ++i) {
+        blendEquations[i] = (VkColorBlendEquationEXT){
+            .srcColorBlendFactor    = VK_BLEND_FACTOR_SRC_ALPHA,
+            .dstColorBlendFactor    = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+            .colorBlendOp           = VK_BLEND_OP_ADD,
+            .srcAlphaBlendFactor    = VK_BLEND_FACTOR_ONE,
+            .dstAlphaBlendFactor    = VK_BLEND_FACTOR_ZERO,
+            .alphaBlendOp           = VK_BLEND_OP_ADD
+        };
+        colorWriteMasks[i] = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+        blendEnabled[i] = VK_TRUE;
+    }
+    vkCmdSetColorBlendEquationEXT(ceCoreCurFrameResource->cmdBuf, 0, nAttachments, blendEquations);
+    vkCmdSetColorWriteMaskEXT(ceCoreCurFrameResource->cmdBuf, 0, nAttachments, colorWriteMasks);
+    vkCmdSetColorBlendEnableEXT(ceCoreCurFrameResource->cmdBuf, 0, nAttachments, blendEnabled);
+
+    free(blendEquations);
+    free(colorWriteMasks);
+
+    // Prevent validation error because of vertex layout (since we do vertex pulling)
+    vkCmdSetVertexInputEXT(ceCoreCurFrameResource->cmdBuf, 0, VK_NULL_HANDLE, 0, VK_NULL_HANDLE);
+}
+
+void ceBeginRenderingCustomMultisample4(void *colorAttachmentsVoid, void *msColorAttachmentsVoid, uint32_t nColorAttachments, 
+                                        void *depthAttachmentVoid, void *msDepthAttachmentVoid, vec4s clearColor) {
+    // Crazy C shit going on here
+    CeTexture *colorAttachments = (CeTexture *)colorAttachmentsVoid;
+    CeTexture *depthAttachment = (CeTexture *)depthAttachmentVoid;
+    CeTexture *msColorAttachments = (CeTexture *)msColorAttachmentsVoid;
+    CeTexture *msDepthAttachment = (CeTexture *)msDepthAttachmentVoid;
+
+    VkRenderingAttachmentInfo *colorAttachmentInfos = malloc(nColorAttachments * sizeof(VkRenderingAttachmentInfo));
+    for (int i = 0; i < nColorAttachments; ++i) {
+        colorAttachmentInfos[i] = (VkRenderingAttachmentInfo){
+            .sType              = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+            .imageView          = colorAttachments ? msColorAttachments[i].view : VK_NULL_HANDLE,
+            .imageLayout        = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            .resolveMode        = VK_RESOLVE_MODE_AVERAGE_BIT,
+            .resolveImageView   = colorAttachments ? colorAttachments[i].view : VK_NULL_HANDLE,
+            .resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            .loadOp             = VK_ATTACHMENT_LOAD_OP_CLEAR,
+            .storeOp            = VK_ATTACHMENT_STORE_OP_STORE,
+            .clearValue         = { 
+                .color = { 
+                    { clearColor.r, clearColor.g, clearColor.b, clearColor.a } 
+                } 
+            }
+        };
+    }
+
+    VkRenderingAttachmentInfo depthAttachmentInfo = {
+        .sType              = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+        .imageView          = msDepthAttachment->view,
+        .imageLayout        = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+        .resolveMode        = VK_RESOLVE_MODE_AVERAGE_BIT,
+        .resolveImageView   = depthAttachment->view,
+        .resolveImageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+        .loadOp             = VK_ATTACHMENT_LOAD_OP_CLEAR,
+        .storeOp            = VK_ATTACHMENT_STORE_OP_STORE,
+        .clearValue         = { 
+            .depthStencil = { 
+                1.0f, 
+                0 
+            } 
+        }
     };
-    vkCmdSetColorBlendEquationEXT(ceCoreCurFrameResource->cmdBuf, 0, 1, &blendEquation);
-    VkColorComponentFlags colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-    vkCmdSetColorWriteMaskEXT(ceCoreCurFrameResource->cmdBuf, 0, 1, &colorWriteMask);
-    VkBool32 blendEnabled = VK_TRUE;
-    vkCmdSetColorBlendEnableEXT(ceCoreCurFrameResource->cmdBuf, 0, 1, &blendEnabled);
+
+    VkRenderingInfo renderingInfo = {
+        .sType                  = VK_STRUCTURE_TYPE_RENDERING_INFO,
+        .renderArea             = {
+            .offset = { 
+                .x = 0, 
+                .y = 0 
+            },
+            .extent = { 
+                .width  = colorAttachments ? colorAttachments[0].width : depthAttachment->width, 
+                .height = colorAttachments ? colorAttachments[0].height : depthAttachment->height
+            }
+        },
+        .layerCount             = depthAttachment->layers,
+        .colorAttachmentCount   = nColorAttachments,
+        .pColorAttachments      = colorAttachments ? colorAttachmentInfos : VK_NULL_HANDLE,
+        .pDepthAttachment       = &depthAttachmentInfo
+    };
+    vkCmdBeginRendering(ceCoreCurFrameResource->cmdBuf, &renderingInfo);
+
+    free(colorAttachmentInfos);
+
+    VkViewport viewport = {
+        .x          = 0, 
+        .y          = 0,
+        .width      = (float)depthAttachment->width,
+        .height     = (float)depthAttachment->height,
+        .minDepth   = 0.0f, 
+        .maxDepth   = 1.0f
+    };
+    VkRect2D scissor = {
+        .offset = { 
+            .x = 0, 
+            .y = 0 
+        },
+        .extent = { 
+            .width  = depthAttachment->width, 
+            .height = depthAttachment->height 
+        }
+    };
+    vkCmdSetViewportWithCountEXT(ceCoreCurFrameResource->cmdBuf, 1, &viewport);
+    vkCmdSetScissorWithCountEXT(ceCoreCurFrameResource->cmdBuf, 1, &scissor);
+
+    vkCmdSetDepthClampEnableEXT(ceCoreCurFrameResource->cmdBuf, VK_FALSE);
+    vkCmdSetPrimitiveTopologyEXT(ceCoreCurFrameResource->cmdBuf, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
+    vkCmdSetPrimitiveRestartEnableEXT(ceCoreCurFrameResource->cmdBuf, VK_FALSE);
+    vkCmdSetCullModeEXT(ceCoreCurFrameResource->cmdBuf, VK_CULL_MODE_BACK_BIT);
+    vkCmdSetFrontFaceEXT(ceCoreCurFrameResource->cmdBuf, VK_FRONT_FACE_COUNTER_CLOCKWISE);
+    vkCmdSetRasterizerDiscardEnableEXT(ceCoreCurFrameResource->cmdBuf, VK_FALSE);
+
+    vkCmdSetDepthTestEnableEXT(ceCoreCurFrameResource->cmdBuf, VK_TRUE);
+    vkCmdSetDepthWriteEnableEXT(ceCoreCurFrameResource->cmdBuf, VK_TRUE);
+    vkCmdSetDepthCompareOpEXT(ceCoreCurFrameResource->cmdBuf, VK_COMPARE_OP_LESS);
+    vkCmdSetStencilTestEnableEXT(ceCoreCurFrameResource->cmdBuf, VK_FALSE);
+    vkCmdSetDepthBiasEnableEXT(ceCoreCurFrameResource->cmdBuf, VK_FALSE);
+
+    vkCmdSetPolygonModeEXT(ceCoreCurFrameResource->cmdBuf, VK_POLYGON_MODE_FILL);
+    vkCmdSetRasterizationSamplesEXT(ceCoreCurFrameResource->cmdBuf, VK_SAMPLE_COUNT_4_BIT);
+    VkSampleMask sample_mask = 0xFFFFFFFF;
+    vkCmdSetSampleMaskEXT(ceCoreCurFrameResource->cmdBuf, VK_SAMPLE_COUNT_4_BIT, &sample_mask);
+    vkCmdSetAlphaToCoverageEnableEXT(ceCoreCurFrameResource->cmdBuf, VK_FALSE);
+    vkCmdSetAlphaToOneEnableEXT(ceCoreCurFrameResource->cmdBuf, VK_FALSE);
+
+    uint32_t nAttachments = nColorAttachments == 0 ? 1 : nColorAttachments;
+    VkColorBlendEquationEXT *blendEquations = malloc(nAttachments * sizeof(VkColorBlendEquationEXT));
+    VkColorComponentFlags *colorWriteMasks = malloc(nAttachments * sizeof(VkColorComponentFlags));
+    VkBool32 *blendEnabled = malloc(nAttachments * sizeof(VkBool32));
+    for (int i = 0; i < nAttachments; ++i) {
+        blendEquations[i] = (VkColorBlendEquationEXT){
+            .srcColorBlendFactor    = VK_BLEND_FACTOR_SRC_ALPHA,
+            .dstColorBlendFactor    = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+            .colorBlendOp           = VK_BLEND_OP_ADD,
+            .srcAlphaBlendFactor    = VK_BLEND_FACTOR_ONE,
+            .dstAlphaBlendFactor    = VK_BLEND_FACTOR_ZERO,
+            .alphaBlendOp           = VK_BLEND_OP_ADD
+        };
+        colorWriteMasks[i] = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+        blendEnabled[i] = VK_TRUE;
+    }
+    vkCmdSetColorBlendEquationEXT(ceCoreCurFrameResource->cmdBuf, 0, nAttachments, blendEquations);
+    vkCmdSetColorWriteMaskEXT(ceCoreCurFrameResource->cmdBuf, 0, nAttachments, colorWriteMasks);
+    vkCmdSetColorBlendEnableEXT(ceCoreCurFrameResource->cmdBuf, 0, nAttachments, blendEnabled);
+
+    free(blendEquations);
+    free(colorWriteMasks);
 
     // Prevent validation error because of vertex layout (since we do vertex pulling)
     vkCmdSetVertexInputEXT(ceCoreCurFrameResource->cmdBuf, 0, VK_NULL_HANDLE, 0, VK_NULL_HANDLE);

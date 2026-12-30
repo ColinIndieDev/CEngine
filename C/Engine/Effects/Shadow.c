@@ -13,7 +13,7 @@ void ceShadowInit(uint32_t resolution, uint32_t nCascades, CeDescriptorSet *dsUB
     if (resolution > 0) ceShadowResolution = resolution;
 
     ceShadowDepthMaps = ceTextureCreateDepthAttachment(ceShadowResolution, ceShadowResolution, nCascades, VK_FORMAT_D32_SFLOAT, true, 
-                                                       VK_FILTER_LINEAR, VK_FALSE, VK_COMPARE_OP_ALWAYS);
+                                                       VK_FILTER_LINEAR, VK_TRUE, VK_COMPARE_OP_LESS_OR_EQUAL);
     ceTextureUpdateDescriptorSet(&ceShadowDepthMaps, dsDm, bindingDm);
 
     ceUniformBufferInit(&ceShadowUBO, sizeof(mat4s) * 16);

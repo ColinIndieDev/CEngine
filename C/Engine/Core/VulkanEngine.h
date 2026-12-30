@@ -25,7 +25,7 @@ void ceDepthMask    (uint32_t enable);
 void ceDepthTest    (uint32_t enable);
 void ceDepthFunc    (VkCompareOp func);
 void ceDepthClamp   (uint32_t enable);
-void ceBlend        (VkBlendFactor srcFactor, VkBlendFactor dstFactor);
+void ceBlend        (VkBlendFactor srcFactor, VkBlendFactor dstFactor, uint32_t nColorAttachments);
 void ceCullMode     (uint32_t mode);
 
 void ceTransitionLayout(VkImageLayout oldLayout, VkImageLayout newLayout, VkImageAspectFlags aspect, VkImage image);
@@ -35,12 +35,15 @@ VkImage ceGetCurSwapchainDepthImg   ();
 
 void ceDraw(uint32_t nVertices, uint32_t nInstances);
 
-bool ceUpdate                   (void (*onResizeSync)(uint32_t, uint32_t));
-void ceBeginCmdSwapchain        ();
-void ceBeginRenderingSwapchain  (vec4s clearColor);
+bool ceUpdate                               (void (*onResizeSync)(uint32_t, uint32_t));
+void ceBeginCmdSwapchain                    ();
+void ceBeginRenderingSwapchain              (vec4s clearColor);
+void ceBeginRenderingSwapchainMultisample4  (void *msColorAttachment, void *msDepthAttachment, vec4s clearColor);
 // Start rendering on a custom image with default settings and using the current command buffer of the swapchain image.
 // Also to avoid conflicts, void * must be passed but it can be assumed that CeTexture will go here
-void ceBeginRenderingCustom     (void *colorAttachment, void *depthAttachment, vec4s clearColor);
+void ceBeginRenderingCustom                 (void *colorAttachments, uint32_t nColorAttachments, void *depthAttachment, vec4s clearColor);
+void ceBeginRenderingCustomMultisample4     (void *colorAttachments, void *msColorAttachments, uint32_t nColorAttachments, 
+                                             void *depthAttachment, void *msDepthAttachment, vec4s clearColor);
 
 void ceEndRenderingSwapchain();
 void ceEndRenderingCustom   ();
