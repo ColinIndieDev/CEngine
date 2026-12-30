@@ -151,6 +151,98 @@ CeTexture ceTextureCreate(const char *path, VkFilter filter, VkSamplerAddressMod
     return texture;
 }
 
+CeTexture ceTextureCreateNoSRGB(const char *path, VkFilter filter, VkSamplerAddressMode mode) {
+    CeTexture texture = CE_TEXTURE_INITIALIZER;
+    texture.fmt = VK_FORMAT_R8G8B8A8_UNORM;
+
+    int width = 0, height = 0, channels = 0;
+    uint8_t *pixels = stbi_load(path, &width, &height, &channels, STBI_rgb_alpha);
+    if (!pixels) {
+        stbi_image_free(pixels);
+        VULKAN_ERROR("Cannot load image at \'%s\'", path);
+    }
+
+    texture.width = width;
+    texture.height = height;
+
+    VkDeviceSize imageSize = width * height * 4;
+    CeAllocedBuffer stagingBuffer = CE_ALLOCED_BUFFER_INITIALIZER;
+    ceAllocedBufferCreate(&stagingBuffer, imageSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VMA_MEMORY_USAGE_AUTO,
+                          VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
+    
+    void *data = NULL;
+    VULKAN_CHECK_RESULT(vmaMapMemory(ceCoreAllocator, stagingBuffer.alloc, &data), "Cannot map staging buffer");
+    memcpy(data, pixels, imageSize);
+    vmaFlushAllocation(ceCoreAllocator, stagingBuffer.alloc, 0, imageSize);
+    vmaUnmapMemory(ceCoreAllocator, stagingBuffer.alloc);
+
+    stbi_image_free(pixels);
+
+    VkImageCreateInfo imageCreateInfo = {
+        .sType          = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .imageType      = VK_IMAGE_TYPE_2D,
+        .format         = texture.fmt,
+        .extent         = {
+            .width  = (uint32_t)width,
+            .height = (uint32_t)height,
+            .depth  = 1,
+        },
+        .mipLevels      = texture.levels,
+        .arrayLayers    = texture.layers,
+        .samples        = VK_SAMPLE_COUNT_1_BIT,
+        .tiling         = VK_IMAGE_TILING_OPTIMAL,
+        .usage          = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        .sharingMode    = VK_SHARING_MODE_EXCLUSIVE,
+        .initialLayout  = VK_IMAGE_LAYOUT_UNDEFINED,
+    };
+    VmaAllocationCreateInfo allocationCreateInfo = {
+        .usage = VMA_MEMORY_USAGE_AUTO
+    };
+    VULKAN_CHECK_RESULT(vmaCreateImage(ceCoreAllocator, &imageCreateInfo, &allocationCreateInfo, &texture.img, &texture.alloc, VK_NULL_HANDLE), 
+                        "Cannot create image");
+
+    UploadTexture(&texture, stagingBuffer.buf);
+
+    ceAllocedBufferDestroy(&stagingBuffer);
+
+    VkImageViewCreateInfo viewCreateInfo = {
+        .sType              = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+        .image              = texture.img,
+        .viewType           = VK_IMAGE_VIEW_TYPE_2D,
+        .format             = texture.fmt,
+        .subresourceRange   = {
+            .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
+            .baseMipLevel   = 0,
+            .levelCount     = 1,
+            .baseArrayLayer = 0,
+            .layerCount     = 1
+        }
+    };
+    VULKAN_CHECK_RESULT(vkCreateImageView(ceCoreDevice, &viewCreateInfo, VK_NULL_HANDLE, &texture.view), "Cannot create image view");
+
+    VkSamplerCreateInfo samplerCreateInfo = {
+        .sType                      = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+        .magFilter                  = filter,
+        .minFilter                  = filter,
+        .mipmapMode                 = VK_SAMPLER_MIPMAP_MODE_LINEAR,
+        .addressModeU               = mode,
+        .addressModeV               = mode,
+        .addressModeW               = mode,
+        .mipLodBias                 = 0.0f,
+        .anisotropyEnable           = VK_FALSE,
+        .maxAnisotropy              = 1.0f,
+        .compareEnable              = VK_FALSE,
+        .compareOp                  = VK_COMPARE_OP_ALWAYS,
+        .minLod                     = 0.0f,
+        .maxLod                     = 0.0f,
+        .borderColor                = VK_BORDER_COLOR_INT_OPAQUE_BLACK,
+        .unnormalizedCoordinates    = VK_FALSE
+    };
+    VULKAN_CHECK_RESULT(vkCreateSampler(ceCoreDevice, &samplerCreateInfo, VK_NULL_HANDLE, &texture.sampler), "Cannot create texture sampler");
+
+    return texture;
+}
+
 void ceTextureDestroy(CeTexture *self) {
     if (self->sampler) {
         vkDestroySampler(ceCoreDevice, self->sampler, VK_NULL_HANDLE);

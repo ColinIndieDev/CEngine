@@ -15,8 +15,10 @@ typedef struct {
     vec3s position;
     vec3s normal;
     vec2s uv;
+    vec3s tangent;
+    vec3s bitangent;
 } CeMeshVertex;
-#define CE_MESH_VERTEX_CREATE(pos, norm, uv) {pos, norm, uv}
+#define CE_MESH_VERTEX_CREATE(pos, norm, uv, tangent, bitangent) {pos, norm, uv, tangent, bitangent}
 
 typedef struct {
     char       *type;
@@ -34,15 +36,16 @@ typedef struct {
     CeMeshTexture      *textures;
     uint32_t            nTextures;
     uint32_t            diffTexIdx;
+    uint32_t            normTexIdx;
     CeVertexBuffer      vertexBuffer;
     CeInstanceBuffer    instanceBuffers[MAX_FRAMES_IN_FLIGHT];
     CeIndexBuffer       indexBuffer;
 } CeMesh;
-#define CE_MESH_INITIALIZER {NULL, 0, NULL, 0, NULL, 0, 0, CE_VERTEX_BUFFER_INITIALIZER, \
+#define CE_MESH_INITIALIZER {NULL, 0, NULL, 0, NULL, 0, 0, 0, CE_VERTEX_BUFFER_INITIALIZER, \
                              {CE_INSTANCE_BUFFER_INITIALIZER, CE_INSTANCE_BUFFER_INITIALIZER}, CE_INDEX_BUFFER_INITIALIZER};
 
 void ceMeshCreate   (CeMesh *self, CeMeshVertex *vertices, uint32_t nVertices, uint32_t *indices, uint32_t nIndices, 
-                     CeMeshTexture *textures, uint32_t nTextures, uint32_t diffTexIdx);
+                     CeMeshTexture *textures, uint32_t nTextures, uint32_t diffTexIdx, uint32_t normTexIdx);
 void ceMeshDestroy  (CeMesh *self);
 
 void ceMeshUpdateInstanceBuf(CeMesh *self, void *data, uint32_t n);
@@ -61,8 +64,8 @@ typedef struct {
 void ceModelCreate  (CeModel *self, const char *path);
 void ceModelDestroy (CeModel *self);
 
-void ceModelLoadMatTex(CeModel *self, CeMeshTexture **textures, uint32_t *nTextures, 
-                       struct aiMaterial *mat, enum aiTextureType type, char *typeName);
+void ceModelAppendMatTex(CeModel *self, CeMeshTexture **textures, uint32_t *nTextures,
+                         struct aiMaterial *mat, enum aiTextureType type, const char *typeName);
 
 CeMesh  ceModelProcessMesh(CeModel *self, struct aiMesh *mesh, const struct aiScene *scene);
 void    ceModelProcessNode(CeModel *self, struct aiNode *node, const struct aiScene *scene);

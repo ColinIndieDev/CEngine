@@ -162,7 +162,7 @@ void InitEngine() {
         .size = FRAGMENT_SHADER_PC_SIZE
     };
 
-    samplersDsl = ceDescriptorSetCreateSamplerLayout((uint32_t[5]){1, 1, 1, 1, 30}, 5, true);
+    samplersDsl = ceDescriptorSetCreateSamplerLayout((uint32_t[5]){1, 1, 1, 1, 60}, 5, true);
     ubosDsl = ceDescriptorSetCreateUBOLayout(1, 3, VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_GEOMETRY_BIT);
 
     VkDescriptorSetLayout sls[SLS_SIZE] = {
@@ -172,7 +172,7 @@ void InitEngine() {
     ceInitPipelineLayout(pcRanges, 2, sls, SLS_SIZE);
     ceCreateDescriptorPool(100, 3, 2);
 
-    ceDescriptorSetInit(&samplersDs, &samplersDsl, 30);
+    ceDescriptorSetInit(&samplersDs, &samplersDsl, 60);
     ceDescriptorSetInit(&ubosDs, &ubosDsl, 0);
 
     InitShaders(pcRanges, 2, sls);

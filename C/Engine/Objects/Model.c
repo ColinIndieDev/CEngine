@@ -1,13 +1,14 @@
 #include "Model.h"
 
-CeTexture LoadTexFromFile(const char *path, const char *directory) {
+CeTexture LoadTexFromFile(const char *path, const char *directory, enum aiTextureType type) {
     char buf[1024] = {0};
     snprintf(buf, sizeof(buf), "%s/%s", directory, path);
-    return ceTextureCreate(buf, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT);
+    return type == aiTextureType_DIFFUSE ? ceTextureCreate(buf, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT) 
+                                         : ceTextureCreateNoSRGB(buf, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT);
 }
 
 void ceMeshCreate(CeMesh *self, CeMeshVertex *vertices, uint32_t nVertices, uint32_t *indices, uint32_t nIndices, 
-                  CeMeshTexture *textures, uint32_t nTextures, uint32_t diffTexIdx) {
+                  CeMeshTexture *textures, uint32_t nTextures, uint32_t diffTexIdx, uint32_t normTexIdx) {
     self->vertices = vertices;
     self->nVertices = nVertices;
     self->indices = indices;
@@ -15,6 +16,7 @@ void ceMeshCreate(CeMesh *self, CeMeshVertex *vertices, uint32_t nVertices, uint
     self->textures = textures;
     self->nTextures = nTextures;
     self->diffTexIdx = diffTexIdx;
+    self->normTexIdx = normTexIdx;
     ceUploadVertexBuffer(vertices, sizeof(CeMeshVertex), nVertices, &self->vertexBuffer);
     ceUploadIndexBuffer(indices, sizeof(uint32_t), nIndices, &self->indexBuffer);
 }
@@ -31,12 +33,13 @@ void ceMeshDestroy(CeMesh *self) {
 }
 
 void ceMeshUpdateInstanceBuf(CeMesh *self, void *data, uint32_t n) {
-    uint8_t *bufData = calloc(sizeof(uint32_t) + n, 1);
+    uint8_t *bufData = calloc(sizeof(uint32_t) * 2 + n, 1);
     memcpy(bufData, &self->diffTexIdx, sizeof(uint32_t));
+    memcpy(bufData + sizeof(uint32_t), &self->normTexIdx, sizeof(uint32_t));
     if (data && n > 0) {
-        memcpy(bufData + sizeof(uint32_t), data, n);
+        memcpy(bufData + sizeof(uint32_t) * 2, data, n);
     }
-    ceUploadInstanceBuffer(bufData, sizeof(uint32_t) + n, 1, &self->instanceBuffers[ceCoreFrameSlot]);
+    ceUploadInstanceBuffer(bufData, sizeof(uint32_t) * 2 + n, 1, &self->instanceBuffers[ceCoreFrameSlot]);
     free(bufData);
 }
 
@@ -59,30 +62,38 @@ void ceMeshDraw(CeMesh *self, CeShader *shader, mat4s projection, mat4s view, ui
     ceDraw(self->nIndices, 1);
 }
 
-void ceModelLoadMatTex(CeModel *self, CeMeshTexture **textures, uint32_t *nTextures, 
-                       struct aiMaterial *mat, enum aiTextureType type, char *typeName) {
-    *textures = malloc(aiGetMaterialTextureCount(mat, type) * sizeof(CeMeshTexture));
-    uint32_t texturesIdx = 0;
-    for (int i = 0; i < aiGetMaterialTextureCount(mat, type); ++i) {
+void ceModelAppendMatTex(CeModel *self, CeMeshTexture **textures, uint32_t *nTextures,
+                         struct aiMaterial *mat, enum aiTextureType type, const char *typeName) {
+    uint32_t count = aiGetMaterialTextureCount(mat, type);
+    if (count == 0) return;
+
+    *textures = realloc(*textures, (*nTextures + count) * sizeof(CeMeshTexture));
+    for (uint32_t i = 0; i < count; ++i) {
         struct aiString str;
         aiGetMaterialTexture(mat, type, i, &str, NULL, NULL, NULL, NULL, NULL, NULL);
-        bool skip = false;
-        for (int j = 0; j < self->nTexturesLoaded; ++j) {
+
+        bool found = false;
+        for (uint32_t j = 0; j < self->nTexturesLoaded; ++j) {
             if (strcmp(self->texturesLoaded[j].path, str.data) == 0) {
-                (*textures)[texturesIdx++] = self->texturesLoaded[j];
-                skip = true;
+                (*textures)[(*nTextures)++] = self->texturesLoaded[j];
+                found = true;
                 break;
             }
         }
-        if (!skip) {
-            CeMeshTexture texture = CE_MESH_TEXTURE_CREATE(LoadTexFromFile(str.data, self->directory), strdup(typeName), strdup(str.data), self->nTexturesLoaded);
-            (*textures)[texturesIdx++] = texture;
+
+        if (!found) {
+            CeMeshTexture tex = CE_MESH_TEXTURE_CREATE(
+                LoadTexFromFile(str.data, self->directory, type),
+                strdup(typeName),
+                strdup(str.data),
+                self->nTexturesLoaded
+            );
+            (*textures)[(*nTextures)++] = tex;
 
             self->texturesLoaded = realloc(self->texturesLoaded, (self->nTexturesLoaded + 1) * sizeof(CeMeshTexture));
-            self->texturesLoaded[self->nTexturesLoaded++] = texture;
+            self->texturesLoaded[self->nTexturesLoaded++] = tex;
         }
     }
-    *nTextures = texturesIdx;
 }
 
 CeMesh ceModelProcessMesh(CeModel *self, struct aiMesh *mesh, const struct aiScene *scene) {
@@ -105,10 +116,31 @@ CeMesh ceModelProcessMesh(CeModel *self, struct aiMesh *mesh, const struct aiSce
 
     uint32_t verticesIdx = 0;
     uint32_t indicesIdx = 0;
+    uint32_t diffTexIdx = 0;
+    uint32_t normTexIdx = UINT32_MAX;
 
     if (mesh->mMaterialIndex >= 0) {
         struct aiMaterial *material = scene->mMaterials[mesh->mMaterialIndex];
-        ceModelLoadMatTex(self, &textures, &nTextures, material, aiTextureType_DIFFUSE, "texture_diffuse");
+        ceModelAppendMatTex(self, &textures, &nTextures, material, aiTextureType_DIFFUSE, "texture_diffuse");
+        ceModelAppendMatTex(self, &textures, &nTextures, material, aiTextureType_NORMALS, "texture_normal");
+
+        // Fallback (when using height as normal map) 
+        uint32_t beforeHeight = nTextures;
+        ceModelAppendMatTex(self, &textures, &nTextures, material, aiTextureType_HEIGHT, "texture_normal");
+
+        bool gotDiff = false;
+        for (uint32_t i = 0; i < nTextures; ++i) {
+            if (!gotDiff && strcmp(textures[i].type, "texture_diffuse") == 0) {
+                diffTexIdx = textures[i].index;
+                gotDiff = true;
+            } else if (normTexIdx == UINT32_MAX && strcmp(textures[i].type, "texture_normal") == 0) {
+                normTexIdx = textures[i].index;
+            }
+        }
+    }
+
+    if (normTexIdx == UINT32_MAX) {
+        normTexIdx = diffTexIdx;
     }
 
     for (int i = 0; i < mesh->mNumVertices; ++i) {
@@ -116,10 +148,20 @@ CeMesh ceModelProcessMesh(CeModel *self, struct aiMesh *mesh, const struct aiSce
         if (mesh->mTextureCoords[0]) {
             uv = (vec2s){mesh->mTextureCoords[0][i].x, mesh->mTextureCoords[0][i].y};
         }
+        vec3s tangent = {0, 0, 0};        
+        if (mesh->mTangents) {
+            tangent = (vec3s){mesh->mTangents[i].x, mesh->mTangents[i].y, mesh->mTangents[i].z};
+        }
+        vec3s bitangent = {0, 0, 0};        
+        if (mesh->mBitangents) {
+            tangent = (vec3s){mesh->mBitangents[i].x, mesh->mBitangents[i].y, mesh->mBitangents[i].z};
+        }
         vertices[verticesIdx++] = (CeMeshVertex) {
             .position = {mesh->mVertices[i].x, mesh->mVertices[i].y, mesh->mVertices[i].z},
             .normal = {mesh->mNormals[i].x, mesh->mNormals[i].y, mesh->mNormals[i].z},
-            .uv = uv
+            .uv = uv,
+            .tangent = tangent,
+            .bitangent = tangent
         };
     }
     for (int i = 0; i < mesh->mNumFaces; ++i) {
@@ -129,13 +171,8 @@ CeMesh ceModelProcessMesh(CeModel *self, struct aiMesh *mesh, const struct aiSce
         }
     }
 
-    if (nTextures != 0) {
-        CeMesh finalMesh = CE_MESH_INITIALIZER;
-        ceMeshCreate(&finalMesh, vertices, nVertices, indices, nIndices, textures, nTextures, textures[0].index);
-        return finalMesh;
-    }
     CeMesh finalMesh = CE_MESH_INITIALIZER;
-    ceMeshCreate(&finalMesh, vertices, nVertices, indices, nIndices, textures, nTextures, 0);
+    ceMeshCreate(&finalMesh, vertices, nVertices, indices, nIndices, textures, nTextures, diffTexIdx, normTexIdx);
     return finalMesh;
 }
 

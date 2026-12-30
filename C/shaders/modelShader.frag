@@ -8,6 +8,10 @@ layout (location = 0) in vec2 inUv;
 layout (location = 1) in flat uint inSamplerIdx;
 layout (location = 2) in vec3 inFragPos;
 layout (location = 3) in vec3 inNormal;
+layout (location = 4) in flat uint inSamplerNormalIdx;
+layout (location = 5) in vec3 inT;
+layout (location = 6) in vec3 inB;
+layout (location = 7) in vec3 inN;
 
 layout (set = 0, binding = 2) uniform sampler2DArray uShadowMap;
 layout (set = 0, binding = 4) uniform sampler2D uSamplers[];
@@ -101,7 +105,10 @@ void main() {
 
     vec3 ambient = toLinear(ubo.dirLight.ambient) * vec3(color);
     vec3 lightDir = normalize(-ubo.dirLight.dir);
-    vec3 normal = normalize(inNormal);
+    vec3 normal = texture(uSamplers[inSamplerNormalIdx], inUv).xyz;
+    normal = normal * 2.0 - 1.0;
+    mat3 TBN = mat3(inT, inB, inN);
+    normal = normalize(TBN * normal);
     float diff = max(dot(normal, lightDir), 0.0);
     vec3 diffuse = toLinear(ubo.dirLight.diff) * diff * vec3(color);
     vec3 viewDir = normalize(ubo.viewPos - inFragPos);
