@@ -10,11 +10,14 @@ struct Vertex {
     vec3 pos;
     vec3 normal;
     vec2 uv;
+    vec3 tangent;
+    vec3 bitangent;
 };
 
 struct Instance {
     // Sampler idx must be first because of Model implementation after is custom data
     uint samplerIdx;
+    uint samplerNormalIdx;
 };
 
 layout (buffer_reference, std430, scalar) readonly buffer VertexBufRef {
