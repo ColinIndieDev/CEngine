@@ -9,7 +9,7 @@ extern bool                ceReqSwapchainRecreate;
 extern bool                ceCleanup;
 extern VkDescriptorPool    ceDescriptorPool;
 
-void ceInit                 (uint32_t vkVersion);
+void ceInit                 (uint32_t vkVersion, VkPhysicalDeviceType deviceType);
 void ceInitPipelineLayout   (VkPushConstantRange *pcRanges, uint32_t nPcRanges, VkDescriptorSetLayout *dsLayouts, uint32_t nDsLayouts);
 void ceDestroy              ();
 
@@ -21,11 +21,12 @@ void ceUploadIndexBuffer      (void *indices,     uint32_t memberSize, uint32_t 
 
 void ceUploadShaderPushConstants(uint32_t offset, uint32_t size, void *constants, VkShaderStageFlags flags);
 
-void ceDepthMask(uint32_t enable);
-void ceDepthTest(uint32_t enable);
-void ceDepthFunc(VkCompareOp func);
-void ceBlend    (VkBlendFactor srcFactor, VkBlendFactor dstFactor);
-void ceCullMode (uint32_t mode);
+void ceDepthMask    (uint32_t enable);
+void ceDepthTest    (uint32_t enable);
+void ceDepthFunc    (VkCompareOp func);
+void ceDepthClamp   (uint32_t enable);
+void ceBlend        (VkBlendFactor srcFactor, VkBlendFactor dstFactor);
+void ceCullMode     (uint32_t mode);
 
 void ceTransitionLayout(VkImageLayout oldLayout, VkImageLayout newLayout, VkImageAspectFlags aspect, VkImage image);
 

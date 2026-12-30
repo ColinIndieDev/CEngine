@@ -32,6 +32,7 @@ CeFrameResources   *ceCoreCurFrameResource = NULL;
 uint64_t ceCoreCurFrameIdx          = 0;
 uint64_t ceCoreTimelineVal          = 0;
 uint64_t ceCoreFrameCounter         = 0;
+uint32_t ceCoreFrameSlot            = 0;
 uint32_t ceCoreGfxQueueFamilyIdx    = UINT32_MAX;
 uint32_t ceCoreImgCount             = 0;
 uint32_t ceCoreCurImgIdx            = 0;
@@ -82,7 +83,7 @@ void ceCoreCreateSurface(GLFWwindow *window) {
     VULKAN_CHECK_RESULT(glfwCreateWindowSurface(ceCoreInstance, window, VK_NULL_HANDLE, &ceCoreSurface), "Failed to create window surface");
 }
 
-void ceCoreFindPhysicalDevice() {
+void ceCoreFindPhysicalDevice(VkPhysicalDeviceType deviceType) {
     uint32_t deviceCount = 0;
     vkEnumeratePhysicalDevices(ceCoreInstance, &deviceCount, VK_NULL_HANDLE);
     VkPhysicalDevice *devices = malloc(deviceCount * sizeof(VkPhysicalDevice));
@@ -92,7 +93,7 @@ void ceCoreFindPhysicalDevice() {
         for (int i = 0; i < deviceCount; ++i) {
             VkPhysicalDeviceProperties properties;
             vkGetPhysicalDeviceProperties(devices[i], &properties);
-            if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) {
+            if (properties.deviceType == deviceType) {
                 ceCorePhysicalDevice = devices[i];
                 break;
             }
@@ -204,7 +205,7 @@ void ceCoreCreateDevice() {
         !supportedFeatures12.timelineSemaphore || !supportedFeatures12.scalarBlockLayout || !supportedFeatures12.bufferDeviceAddress || 
         !supportedFeatures12.runtimeDescriptorArray || !supportedFeatures12.shaderSampledImageArrayNonUniformIndexing || !supportedFeatures12.descriptorBindingPartiallyBound ||
         !supportedShaderObjectFeatures.shaderObject ||
-        !supportedFeatures.features.geometryShader) {
+        !supportedFeatures.features.geometryShader || !supportedFeatures.features.depthClamp) {
         VULKAN_ERROR("Physical device does not meet feature requirements");
     }
 
@@ -241,7 +242,8 @@ void ceCoreCreateDevice() {
         .sType      = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
         .pNext      = &features12,
         .features   = {
-            .geometryShader = VK_TRUE
+            .geometryShader = VK_TRUE,
+            .depthClamp     = VK_TRUE
         }
     };
 

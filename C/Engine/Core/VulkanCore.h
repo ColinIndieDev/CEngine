@@ -63,6 +63,7 @@ extern CeFrameResources   *ceCoreCurFrameResource;
 extern uint64_t ceCoreCurFrameIdx;
 extern uint64_t ceCoreTimelineVal;
 extern uint64_t ceCoreFrameCounter;
+extern uint32_t ceCoreFrameSlot;
 extern uint32_t ceCoreGfxQueueFamilyIdx;
 extern uint32_t ceCoreImgCount;
 extern uint32_t ceCoreCurImgIdx;
@@ -80,7 +81,7 @@ void ceCoreCreateCmdBuffers     ();
 
 void ceCoreInitVMA(uint32_t vkVersion);
 
-void ceCoreFindPhysicalDevice   ();
+void ceCoreFindPhysicalDevice   (VkPhysicalDeviceType deviceType);
 void ceCoreFindGfxQueue         ();
 
 void ceCoreDestroySwapchain();

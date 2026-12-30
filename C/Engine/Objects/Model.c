@@ -36,7 +36,7 @@ void ceMeshUpdateInstanceBuf(CeMesh *self, void *data, uint32_t n) {
     if (data && n > 0) {
         memcpy(bufData + sizeof(uint32_t), data, n);
     }
-    ceUploadInstanceBuffer(bufData, sizeof(uint32_t) + n, 1, &self->instanceBuffers[ceCoreCurImgIdx]);
+    ceUploadInstanceBuffer(bufData, sizeof(uint32_t) + n, 1, &self->instanceBuffers[ceCoreFrameSlot]);
     free(bufData);
 }
 
@@ -51,7 +51,7 @@ void ceMeshDraw(CeMesh *self, CeShader *shader, mat4s projection, mat4s view, ui
     PushConstant pc = {
         .vertexBufAddr = self->vertexBuffer.addr,
         .indexBufAddr = self->indexBuffer.addr,
-        .instanceBufAddr = self->instanceBuffers[ceCoreCurImgIdx].addr,
+        .instanceBufAddr = self->instanceBuffers[ceCoreFrameSlot].addr,
         .projection = projection,
         .view = view
     };
@@ -140,16 +140,12 @@ CeMesh ceModelProcessMesh(CeModel *self, struct aiMesh *mesh, const struct aiSce
 }
 
 void ceModelProcessNode(CeModel *self, struct aiNode *node, const struct aiScene *scene) {
-    // self->nMeshes = node->mNumMeshes;
-    // self->meshes = malloc(self->nMeshes * sizeof(CeMesh));
-
     for (int i = 0; i < node->mNumMeshes; ++i) {
         struct aiMesh *mesh = scene->mMeshes[node->mMeshes[i]];
 
         CeMesh processedMesh = ceModelProcessMesh(self, mesh, scene);
         self->meshes = realloc(self->meshes, (self->nMeshes + 1) * sizeof(CeMesh));
         self->meshes[self->nMeshes++] = processedMesh;
-        // self->meshes[i] = ceModelProcessMesh(self, mesh, scene);
     }
     for (int i = 0; i < node->mNumChildren; ++i) {
         ceModelProcessNode(self, node->mChildren[i], scene);

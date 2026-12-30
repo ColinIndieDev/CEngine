@@ -76,13 +76,13 @@ CeModel model = CE_MODEL_INITIALIZER;
 CeSkybox skybox = CE_SKYBOX_INITIALIZER;
 CeTexture hdrColorAttachment = CE_TEXTURE_INITIALIZER, hdrDepthAttachment = CE_TEXTURE_INITIALIZER;
 CeTexture occlusionColorAttachment = CE_TEXTURE_INITIALIZER, occlusionDepthAttachment = CE_TEXTURE_INITIALIZER;
-vec3s lightDirection = (vec3s){
-    .x = -0.06f, 
-    .y = -0.3f, 
-    .z = -0.5f
+vec3s lightDirection = {
+    .x = -1.0f, 
+    .y = -1.0f, 
+    .z = -0.25f
 };
 float shadowCascadeLevels[4] = {
-    CAMERA_FAR / 100.0f, CAMERA_FAR / 70.0f, CAMERA_FAR / 50.0f, CAMERA_FAR / 25.0f
+    250.0f, 500.0f, 1000.0f, 2500.0f
 };
 
 void onResize(uint32_t width, uint32_t height) {
@@ -142,14 +142,14 @@ void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods
 void InitWindow() {
     ceWindowCursorPosCallback = cursorPosCallback;
     ceWindowKeyCallback = keyCallback;
-    ceWindowInit(800, 600, "Hello Vulkan", CE_WINDOW_VSYNC_ON);
+    ceWindowInit(800, 600, "Hello Vulkan", CE_WINDOW_VSYNC_OFF);
 }
 
 #define SLS_SIZE 2
 void InitShaders(VkPushConstantRange *pcRanges, uint32_t nPcRanges, VkDescriptorSetLayout *sls);
 
 void InitEngine() {
-    ceInit(VK_API_VERSION_1_4);
+    ceInit(VK_API_VERSION_1_4, VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU);
     VkPushConstantRange pcRanges[2];
     pcRanges[0] = (VkPushConstantRange) {
         .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
@@ -265,13 +265,15 @@ void OcclusionRender() {
 void DethmapRender() {
     ceTransitionLayout(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
                        VK_IMAGE_ASPECT_DEPTH_BIT, ceShadowDepthMaps.img);
-    ceBeginRenderingCustom(NULL, &ceShadowDepthMaps, (vec4s){0, 0, 0, 1});
 
     ceShadowUploadLSMatrices(shadowCascadeLevels, 4, perspective, ceCameraGetViewMat(&camera), glms_normalize(glms_vec3_scale(lightDirection, -1)), 
                              CAMERA_NEAR, CAMERA_FAR, (float)ceWindowWidth / ceWindowHeight, camera.fov);
 
+    ceBeginRenderingCustom(NULL, &ceShadowDepthMaps, (vec4s){0, 0, 0, 1});
+
     ceShaderBind(&depthmapShader);
     ceCullMode(VK_CULL_MODE_NONE);
+    ceDepthClamp(VK_TRUE);
 
     ceModelUpdateInstanceBuffers(&model, NULL, 0);
     ceModelDraw(&model, &depthmapShader, perspective, ceCameraGetViewMat(&camera), VERTEX_SHADER_PC_SIZE);
@@ -286,7 +288,6 @@ void OffRender() {
                        VK_IMAGE_ASPECT_COLOR_BIT, hdrColorAttachment.img);
     ceTransitionLayout(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
                        VK_IMAGE_ASPECT_DEPTH_BIT, hdrDepthAttachment.img);
-    ceBeginRenderingCustom(&hdrColorAttachment, &hdrDepthAttachment, (vec4s){0, 0, 0, 1});
 
     {
         ModelUBO data = {
@@ -309,6 +310,8 @@ void OffRender() {
         ceUniformBufferUploadData(&modelUBO, &data, sizeof(ModelUBO));
     }
 
+    ceBeginRenderingCustom(&hdrColorAttachment, &hdrDepthAttachment, (vec4s){0, 0, 0, 1});
+
     ceShaderBind(&modelShader);
     ceModelDraw(&model, &modelShader, perspective, ceCameraGetViewMat(&camera), VERTEX_SHADER_PC_SIZE);
 
@@ -325,7 +328,6 @@ void HDRRender() {
                        VK_IMAGE_ASPECT_COLOR_BIT, ceCoreSwapchain.imgs[ceCoreCurImgIdx]);
     ceTransitionLayout(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
                        VK_IMAGE_ASPECT_DEPTH_BIT, ceCoreSwapchainDepth.img);
-    ceBeginRenderingSwapchain((vec4s){0, 0, 0, 1});
 
     {
         HdrUBO data = {
@@ -336,6 +338,8 @@ void HDRRender() {
         };
         ceUniformBufferUploadData(&hdrUBO, &data, sizeof(HdrUBO));
     }
+
+    ceBeginRenderingSwapchain((vec4s){0, 0, 0, 1});
 
     ceShaderBind(&hdrShader);
     ceCullMode(VK_CULL_MODE_NONE);
@@ -380,7 +384,7 @@ int main(void) {
     ceModelCreate(&model, "assets/Sponza/Sponza.gltf");
     ceModelUpdateDescriptorSet(&model, &samplersDs, 4);
 
-    ceShadowInit(4096, 4 + 1, &ubosDs, 1, &samplersDs, 2);
+    ceShadowInit(2048, 4 + 1, &ubosDs, 1, &samplersDs, 2);
 
     while (!ceWindowShouldClose()) {
         ceWindowUpdate();
@@ -404,7 +408,7 @@ int main(void) {
 
         ceWindowEnd();
 
-        // fprintf(stderr, "fps: %u\n", ceWindowFps);
+        fprintf(stderr, "Frames per second: %u\n", ceWindowFps);
     }
     Cleanup();
 }

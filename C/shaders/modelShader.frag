@@ -74,7 +74,7 @@ float calculateShadow(vec3 lightDir) {
     }
 
     vec3 normal = normalize(inNormal);
-    float bias = 0.01;
+    float bias = 0.001;
 
     float shadow = 0.0;
     vec2 texel = 1.0 / vec2(textureSize(uShadowMap, 0));

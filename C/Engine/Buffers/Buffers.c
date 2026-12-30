@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include <Core/DescriptorSet.h>
+#include <vulkan/vulkan_core.h>
 
 void ceVertexBufferDestroy(CeVertexBuffer *self) {
     if (self->buf) {
@@ -29,7 +30,7 @@ void ceUniformBufferInit(CeUniformBuffer *self, uint32_t size) {
     VkBufferCreateInfo bufferInfo = {
         .sType  = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
         .size   = size,
-        .usage  = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT
+        .usage  = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT
     };
     VmaAllocationCreateInfo allocationCreateInfo = {
         .flags = VMA_ALLOCATION_CREATE_MAPPED_BIT,
@@ -39,8 +40,28 @@ void ceUniformBufferInit(CeUniformBuffer *self, uint32_t size) {
                                         &self->buf, &self->alloc, &self->allocInfo), "Failed to create uniform buffer");
 }
 
+static void UniformBufferBarrier(VkPipelineStageFlags2 srcStage, VkAccessFlags2 srcAccess, VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess) {
+    VkMemoryBarrier2 barrier = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+        .srcStageMask = srcStage,
+        .srcAccessMask = srcAccess,
+        .dstStageMask = dstStage,
+        .dstAccessMask = dstAccess
+    };
+    VkDependencyInfo dependency = {
+        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+        .memoryBarrierCount = 1,
+        .pMemoryBarriers = &barrier
+    };
+    vkCmdPipelineBarrier2(ceCoreCurFrameResource->cmdBuf, &dependency);
+}
+
 void ceUniformBufferUploadData(CeUniformBuffer *self, void *data, uint32_t n) {
-    memcpy(self->allocInfo.pMappedData, data, n);
+    UniformBufferBarrier(VK_PIPELINE_STAGE_2_GEOMETRY_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_NONE,
+                         VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    vkCmdUpdateBuffer(ceCoreCurFrameResource->cmdBuf, self->buf, 0, n, data);
+    UniformBufferBarrier(VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, 
+                         VK_PIPELINE_STAGE_2_GEOMETRY_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_UNIFORM_READ_BIT); 
 }
 
 void ceUniformBufferUpdateDescriptorSet(CeUniformBuffer *self, void *descriptorSetVoid, uint32_t binding) {

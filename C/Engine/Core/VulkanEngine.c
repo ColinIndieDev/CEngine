@@ -15,10 +15,10 @@ bool                ceReqSwapchainRecreate  = false;
 bool                ceCleanup               = false;
 VkDescriptorPool    ceDescriptorPool        = VK_NULL_HANDLE;
 
-void ceInit(uint32_t vkVersion) {
+void ceInit(uint32_t vkVersion, VkPhysicalDeviceType deviceType) {
     ceCoreCreateInstance(vkVersion);
     ceCoreCreateSurface(ceWindowHandle);
-    ceCoreFindPhysicalDevice();
+    ceCoreFindPhysicalDevice(deviceType);
     ceCoreFindGfxQueue();
     ceCoreCreateDevice();
     ceCoreInitVMA(vkVersion);
@@ -34,6 +34,10 @@ void ceInitPipelineLayout(VkPushConstantRange *pcRanges, uint32_t nPcRanges, VkD
 void ceDestroy() {
     if (ceCoreDevice) {
         vkDeviceWaitIdle(ceCoreDevice);
+    }
+    if (ceCoreFinishedFence) {
+        vkDestroyFence(ceCoreDevice, ceCoreFinishedFence, VK_NULL_HANDLE);
+        ceCoreFinishedFence = VK_NULL_HANDLE;
     }
     if (ceDescriptorPool) {
         vkDestroyDescriptorPool(ceCoreDevice, ceDescriptorPool, VK_NULL_HANDLE);
@@ -218,6 +222,10 @@ void ceDepthFunc(VkCompareOp func) {
     vkCmdSetDepthCompareOpEXT(ceCoreCurFrameResource->cmdBuf, func);
 }
 
+void ceDepthClamp(uint32_t enable) {
+    vkCmdSetDepthClampEnableEXT(ceCoreCurFrameResource->cmdBuf, enable);
+}
+
 void ceBlend(VkBlendFactor srcFactor, VkBlendFactor dstFactor) {
     VkColorBlendEquationEXT blendEquation = {
         .srcColorBlendFactor    = srcFactor,
@@ -241,10 +249,10 @@ void ceTransitionLayout(VkImageLayout oldLayout, VkImageLayout newLayout, VkImag
     VkAccessFlags2 dstAccess = VK_ACCESS_2_NONE;
 
     if (oldLayout == VK_IMAGE_LAYOUT_UNDEFINED && newLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
-        srcStage = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
-        srcAccess = VK_ACCESS_2_NONE;
+        srcStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+        srcAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
         dstStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-        dstAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+        dstAccess = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
     } else if (oldLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL && newLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
         srcStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
         srcAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
@@ -257,8 +265,8 @@ void ceTransitionLayout(VkImageLayout oldLayout, VkImageLayout newLayout, VkImag
         dstAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
     } else if ((oldLayout == VK_IMAGE_LAYOUT_UNDEFINED || oldLayout == VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL || oldLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL) &&
                (newLayout == VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL || newLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)) {
-        srcStage = (oldLayout == VK_IMAGE_LAYOUT_UNDEFINED) ? VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
-        srcAccess = (oldLayout == VK_IMAGE_LAYOUT_UNDEFINED) ? VK_ACCESS_2_NONE : VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        srcStage = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+        srcAccess = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
         dstStage = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
         dstAccess = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
     } else if (oldLayout == VK_IMAGE_LAYOUT_UNDEFINED && newLayout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR) {
@@ -326,11 +334,11 @@ bool ceUpdate(void (*onResizeSync)(uint32_t, uint32_t)) {
         ceReqSwapchainRecreate = false;
     }
 
-    uint32_t frameIndex = ceCoreFrameCounter++ % MAX_FRAMES_IN_FLIGHT;
-    ceCoreCurFrameIdx = ++ceCoreTimelineVal; 
-    uint64_t waitForId = ceCoreCurFrameIdx - MAX_FRAMES_IN_FLIGHT;
+    uint32_t frameIndex = ceCoreFrameCounter % MAX_FRAMES_IN_FLIGHT;
+    uint64_t nextId = ceCoreTimelineVal + 1;
+    uint64_t waitForId = nextId - MAX_FRAMES_IN_FLIGHT;
 
-    if (ceCoreCurFrameIdx > MAX_FRAMES_IN_FLIGHT) {
+    if (nextId > MAX_FRAMES_IN_FLIGHT) {
         VkSemaphoreWaitInfo semaphoreWaitInfo = {
             .sType          = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO,
             .semaphoreCount = 1,
@@ -356,6 +364,12 @@ bool ceUpdate(void (*onResizeSync)(uint32_t, uint32_t)) {
     if (acquireResult == VK_SUBOPTIMAL_KHR) {
         ceReqSwapchainRecreate = true;
     }
+
+    // Advance only when submitting frame
+    ceCoreFrameCounter++;
+    ceCoreCurFrameIdx = ++ceCoreTimelineVal;
+    ceCoreFrameSlot = frameIndex;
+
     return false;
 }
 
@@ -439,6 +453,7 @@ void ceBeginRenderingSwapchain(vec4s clearColor) {
     vkCmdSetCullModeEXT(ceCoreCurFrameResource->cmdBuf, VK_CULL_MODE_BACK_BIT);
     vkCmdSetFrontFaceEXT(ceCoreCurFrameResource->cmdBuf, VK_FRONT_FACE_COUNTER_CLOCKWISE);
     vkCmdSetRasterizerDiscardEnableEXT(ceCoreCurFrameResource->cmdBuf, VK_FALSE);
+    vkCmdSetDepthClampEnableEXT(ceCoreCurFrameResource->cmdBuf, VK_FALSE);
 
     vkCmdSetDepthTestEnableEXT(ceCoreCurFrameResource->cmdBuf, VK_TRUE);
     vkCmdSetDepthWriteEnableEXT(ceCoreCurFrameResource->cmdBuf, VK_TRUE);
@@ -493,7 +508,7 @@ void ceBeginRenderingCustom(void *colorAttachmentVoid, void *depthAttachmentVoid
         .imageView      = depthAttachment->view,
         .imageLayout    = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
         .loadOp         = VK_ATTACHMENT_LOAD_OP_CLEAR,
-        .storeOp        = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+        .storeOp        = VK_ATTACHMENT_STORE_OP_STORE,
         .clearValue     = { 
             .depthStencil = { 
                 1.0f, 
@@ -542,6 +557,7 @@ void ceBeginRenderingCustom(void *colorAttachmentVoid, void *depthAttachmentVoid
     vkCmdSetViewportWithCountEXT(ceCoreCurFrameResource->cmdBuf, 1, &viewport);
     vkCmdSetScissorWithCountEXT(ceCoreCurFrameResource->cmdBuf, 1, &scissor);
 
+    vkCmdSetDepthClampEnableEXT(ceCoreCurFrameResource->cmdBuf, VK_FALSE);
     vkCmdSetPrimitiveTopologyEXT(ceCoreCurFrameResource->cmdBuf, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
     vkCmdSetPrimitiveRestartEnableEXT(ceCoreCurFrameResource->cmdBuf, VK_FALSE);
     vkCmdSetCullModeEXT(ceCoreCurFrameResource->cmdBuf, VK_CULL_MODE_BACK_BIT);
@@ -601,7 +617,7 @@ void ceSubmitAndDraw() {
         {
             .sType      = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
             .semaphore  = ceCoreRenderCompleteSems[ceCoreCurImgIdx],
-            .stageMask  = VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT
+            .stageMask  = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT
         },
         {
             .sType      = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
@@ -628,7 +644,6 @@ void ceSubmitAndDraw() {
 
     if (ceCleanup) {
         vkWaitForFences(ceCoreDevice, 1, &ceCoreFinishedFence, VK_TRUE, UINT64_MAX);
-        vkDestroyFence(ceCoreDevice, ceCoreFinishedFence, VK_NULL_HANDLE);
     }
 
     VkPresentInfoKHR presentInfo = {
