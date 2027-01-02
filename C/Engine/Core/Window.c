@@ -20,6 +20,7 @@ uint32_t    ceWindowFps         = 0;
 void (*ceWindowFramebufferSizeCallback) (GLFWwindow *, int, int)            = NULL;
 void (*ceWindowCursorPosCallback)       (GLFWwindow *, double, double)      = NULL;
 void (*ceWindowKeyCallback)             (GLFWwindow *, int, int, int, int)  = NULL;
+void (*ceWindowMouseButtonCallback)     (GLFWwindow *, int, int, int)       = NULL;
 
 void ceWindowInit(uint32_t width, uint32_t height, const char *title, bool vsync) {
     ceWindowTitle = title;
@@ -44,6 +45,7 @@ void ceWindowInit(uint32_t width, uint32_t height, const char *title, bool vsync
     glfwSetFramebufferSizeCallback(ceWindowHandle, ceWindowFramebufferSizeCallback);
     glfwSetCursorPosCallback(ceWindowHandle, ceWindowCursorPosCallback);
     glfwSetKeyCallback(ceWindowHandle, ceWindowKeyCallback);
+    glfwSetMouseButtonCallback(ceWindowHandle, ceWindowMouseButtonCallback);
 
     glfwSetInputMode(ceWindowHandle, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
 
@@ -68,10 +70,6 @@ void ceWindowUpdate() {
 
 bool ceWindowShouldClose() {
     return glfwWindowShouldClose(ceWindowHandle);
-}
-
-bool ceWindowGetKeyPressed(int key) {
-    return glfwGetKey(ceWindowHandle, key) == GLFW_PRESS;
 }
 
 void ceWindowEnd() {

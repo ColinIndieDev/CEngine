@@ -45,13 +45,13 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(cglm)
 
-# ImGui
-# FetchContent_Declare(
-#     imgui
-#     GIT_REPOSITORY https://github.com/ocornut/imgui.git
-#     GIT_TAG v1.93.1
-# )
-# FetchContent_MakeAvailable(imgui)
+# Freetype
+FetchContent_Declare(
+        freetype
+        GIT_REPOSITORY https://github.com/freetype/freetype.git
+        GIT_TAG master
+)
+FetchContent_MakeAvailable(freetype)
 
 # Assimp
 FetchContent_Declare(
@@ -76,6 +76,7 @@ add_executable(${CMAKE_PROJECT_NAME}
     Engine/Buffers/Buffers.c
     Engine/Core/Camera.c
     Engine/Core/DescriptorSet.c
+    Engine/Core/Input.c
     Engine/Core/Shader.c
     Engine/Core/VulkanCore.c
     Engine/Core/VulkanEngine.c
@@ -85,33 +86,17 @@ add_executable(${CMAKE_PROJECT_NAME}
     Engine/Environment/Sun.c
     Engine/Objects/Model.c
     Engine/Textures/Texture.c
+    Engine/UI/UI.c
 
     Engine/vma_impl.cpp
+    deps/microui/src/microui.c
 )
-
-# add_library(imgui STATIC
-#     ${imgui_SOURCE_DIR}/imgui.cpp
-#     ${imgui_SOURCE_DIR}/imgui_draw.cpp
-#     ${imgui_SOURCE_DIR}/imgui_tables.cpp
-#     ${imgui_SOURCE_DIR}/imgui_widgets.cpp
-#     ${imgui_SOURCE_DIR}/imgui_demo.cpp
-#     ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
-#     ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp
-# )
-
-# target_include_directories(imgui PUBLIC
-#     ${imgui_SOURCE_DIR}
-#     ${imgui_SOURCE_DIR}/backends
-# )
-
-# target_include_directories(imgui PRIVATE ${volk_SOURCE_DIR})
-# target_link_libraries(imgui PUBLIC glfw Vulkan::Vulkan)
 
 target_include_directories(${CMAKE_PROJECT_NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/Engine)
 target_include_directories(${CMAKE_PROJECT_NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/deps/include)
+target_include_directories(${CMAKE_PROJECT_NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/deps/microui/src)
 
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE VK_NO_PROTOTYPES)
-# target_compile_definitions(imgui PRIVATE IMGUI_IMPL_VULKAN_USE_VOLK)
 
 set(THREADS_PREFER_PTHREAD_FLAG TRUE)
 find_package(Threads REQUIRED)
@@ -131,8 +116,8 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE ${stb_SOURCE_DIR})
 target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE 
     Threads::Threads 
     Vulkan::Vulkan 
-    # imgui 
     assimp
+    freetype
     cglm
     glfw 
     ${SHADERC_LIBRARIES} 

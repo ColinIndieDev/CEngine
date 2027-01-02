@@ -27,6 +27,8 @@ void ceTextureUpdateDescriptorSet   (CeTexture *self, CeDescriptorSet *set, uint
 void ceTextureUpdateDescriptorSetDescriptorArray(CeTexture *textures, uint32_t nTextures, CeDescriptorSet *set, uint32_t binding);
 
 CeTexture ceTextureCreate               (const char *path,      VkFilter filter, VkSamplerAddressMode mode);
+CeTexture ceTextureCreateFromPixels     (VkFilter filter,       VkSamplerAddressMode mode, VkFormat format,
+                                         uint32_t width,        uint32_t height, uint32_t channels, uint8_t *pixels);
 CeTexture ceTextureCreateNoSRGB         (const char *path,      VkFilter filter, VkSamplerAddressMode mode);
 CeTexture ceTextureCreateCubemap        (const char *paths[6],  VkFilter filter, VkSamplerAddressMode mode);
 CeTexture ceTextureCreateArray          (const char **paths,    uint32_t nPaths, VkFilter filter, VkSamplerAddressMode mode);

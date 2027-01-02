@@ -23,6 +23,7 @@ extern uint32_t    ceWindowFps;
 extern void (*ceWindowFramebufferSizeCallback) (GLFWwindow *, int, int);
 extern void (*ceWindowCursorPosCallback)       (GLFWwindow *, double, double);
 extern void (*ceWindowKeyCallback)             (GLFWwindow *, int, int, int, int);
+extern void (*ceWindowMouseButtonCallback)     (GLFWwindow *, int, int, int);
 
 void ceWindowInit   (uint32_t width, uint32_t height, const char *title, bool vsync);
 void ceWindowClose  ();
@@ -32,5 +33,3 @@ void ceWindowUpdate ();
 void ceWindowEnd    ();
 
 bool ceWindowShouldClose();
-
-bool ceWindowGetKeyPressed(int key);

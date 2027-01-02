@@ -1,12 +1,16 @@
+#include <time.h>
+
 #define CGLM_FORCE_DEPTH_ZERO_TO_ONE
 #include <cglm/struct.h>
 #include <cglm/struct/clipspace/persp_rh_zo.h>
 #include <vulkan/vulkan_core.h>
+#include <microui.h>
 
 #include <Core/Camera.h>
 #include <Core/Window.h>
 #include <Core/VulkanEngine.h>
 #include <Core/Shader.h>
+#include <Core/Input.h>
 #include <Core/DescriptorSet.h>
 #include <Buffers/Buffers.h>
 #include <Effects/Shadow.h>
@@ -14,9 +18,13 @@
 #include <Environment/Sun.h>
 #include <Objects/Model.h>
 #include <Textures/Texture.h>
+#include <Performance/Time.h>
+#include <UI/UI.h>
 
 #define VERTEX_SHADER_PC_SIZE   176
 #define FRAGMENT_SHADER_PC_SIZE 80
+
+#define FONT_SIZE 0.4f
 
 typedef struct {
     alignas(16) vec3s direction;
@@ -46,22 +54,28 @@ typedef struct {
     alignas(16) vec3s viewPos;
     alignas(16) vec3s lightDirection;
 } HdrUBO;
-
+mu_Context ctx = {0};
 mat4s perspective;
+
+vec2s mousePos = {0, 0};
 bool mouseLocked = false;
 bool useMssa = true;
+
 CeCamera camera = CE_CAMERA_INITIALIZER;
 CeShader cubemapShader;
 CeShader sunShader;
 CeShader modelShader;
 CeShader hdrShader;
 CeShader depthmapShader;
+CeShader uiShader;
+CeShader textShader;
 // Samplers DS:
 // Binding 0 -> sampler2DCube (skybox)
-// Binding 1 -> sampler (hdr attachment)
+// Binding 1 -> sampler2D (hdr attachment)
 // Binding 2 -> sampler2DArray (depthmap)
-// Binding 3 -> sampler (occlusion attachment)
-// Binding 4.. -> sampler2D[] (model)
+// Binding 3 -> sampler2D (occlusion attachment)
+// Binding 4 -> sampler2D[128] (text)
+// Binding 5.. -> sampler2D[] (model)
 //
 // UBO DS:
 // Binding 0 -> modelShader.frag UBO
@@ -73,6 +87,7 @@ CeUniformBuffer modelUBO = CE_UNIFORM_BUFFER_INITIALIZER;
 CeUniformBuffer hdrUBO = CE_UNIFORM_BUFFER_INITIALIZER;
 CeModel model = CE_MODEL_INITIALIZER;
 CeSkybox skybox = CE_SKYBOX_INITIALIZER;
+CeUIFont font = CE_UI_FONT_INITIALIZER;
 CeTexture hdrColorAttachment = CE_TEXTURE_INITIALIZER, hdrDepthAttachment = CE_TEXTURE_INITIALIZER;
 CeTexture occlusionColorAttachment = CE_TEXTURE_INITIALIZER;
 CeTexture multisampleHdrColorAttachment = CE_TEXTURE_INITIALIZER, multisampleHdrDepthAttachment = CE_TEXTURE_INITIALIZER;
@@ -114,6 +129,10 @@ void onResize(uint32_t width, uint32_t height) {
 void cursorPosCallback(GLFWwindow *window, double xPosIn, double yPosIn) {
     if (mouseLocked) return;
 
+    mu_input_mousemove(&ctx, (int)xPosIn, (int)yPosIn);
+    mousePos.x = xPosIn;
+    mousePos.y = yPosIn;
+
     float xPos = (float)xPosIn;
     float yPos = (float)yPosIn;
 
@@ -140,18 +159,8 @@ void cursorPosCallback(GLFWwindow *window, double xPosIn, double yPosIn) {
     camera.front.z = sinf(glm_rad(camera.yaw)) * cosf(glm_rad(camera.pitch));
 }
 
-void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods) {
-    if (key == GLFW_KEY_T && action == GLFW_PRESS) {
-        mouseLocked = !mouseLocked;
-    }
-    if (key == GLFW_KEY_M && action == GLFW_PRESS) {
-        useMssa = !useMssa;
-    }
-}
-
 void InitWindow() {
     ceWindowCursorPosCallback = cursorPosCallback;
-    ceWindowKeyCallback = keyCallback;
     ceWindowInit(800, 600, "Hello Vulkan", CE_WINDOW_VSYNC_OFF);
 }
 
@@ -172,7 +181,7 @@ void InitEngine() {
         .size = FRAGMENT_SHADER_PC_SIZE
     };
 
-    samplersDsl = ceDescriptorSetCreateSamplerLayout((uint32_t[5]){1, 1, 1, 1, 60}, 5, true);
+    samplersDsl = ceDescriptorSetCreateSamplerLayout((uint32_t[6]){1, 1, 1, 1, 128, 60}, 6, true);
     ubosDsl = ceDescriptorSetCreateUBOLayout(1, 3, VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_GEOMETRY_BIT);
 
     VkDescriptorSetLayout sls[SLS_SIZE] = {
@@ -180,7 +189,7 @@ void InitEngine() {
     };
 
     ceInitPipelineLayout(pcRanges, 2, sls, SLS_SIZE);
-    ceCreateDescriptorPool(100, 3, 2);
+    ceCreateDescriptorPool(200, 3, 2);
 
     ceDescriptorSetInit(&samplersDs, &samplersDsl, 60);
     ceDescriptorSetInit(&ubosDs, &ubosDsl, 0);
@@ -194,8 +203,11 @@ void Cleanup() {
     ceShaderDestroy(&modelShader);
     ceShaderDestroy(&hdrShader);
     ceShaderDestroy(&depthmapShader);
+    ceShaderDestroy(&uiShader);
+    ceShaderDestroy(&textShader);
     ceSkyboxDestroy(&skybox);
     ceModelDestroy(&model);
+    ceUIFontDestroy(&font);
     ceShadowDestroy();
     ceUniformBufferDestroy(&modelUBO);
     ceUniformBufferDestroy(&hdrUBO);
@@ -210,6 +222,7 @@ void Cleanup() {
     ceDescriptorSetDestroy(&samplersDs);
     ceDescriptorSetDestroy(&ubosDs);
 
+    ceUICleanup();
     ceDestroy();
     ceWindowDestroy();
 }
@@ -221,34 +234,69 @@ void InitShaders(VkPushConstantRange *pcRanges, uint32_t nPcRanges, VkDescriptor
     ceShaderCreate(&sunShader,      SHADER_PATH(sunShader),         pcRanges, 2, sls, SLS_SIZE);
     ceShaderCreate(&modelShader,    SHADER_PATH(modelShader),       pcRanges, 2, sls, SLS_SIZE);
     ceShaderCreate(&hdrShader,      SHADER_PATH(hdrShader),         pcRanges, 2, sls, SLS_SIZE);
+    ceShaderCreate(&uiShader,       SHADER_PATH(uiShader),          pcRanges, 2, sls, SLS_SIZE);
+    ceShaderCreate(&textShader,     SHADER_PATH(textShader),        pcRanges, 2, sls, SLS_SIZE);
 
     ceShaderCreateGeom(&depthmapShader, SHADER_GEOM_PATH(depthmapShader), pcRanges, 2, sls, SLS_SIZE);
 }
 
 void HandleInputs() {
-    if (ceWindowGetKeyPressed(GLFW_KEY_ESCAPE)) {
+    if (ceInputIsKeyPressed(CE_INPUT_KEY_ESCAPE)) {
         ceCleanup = true;
         ceWindowClose();
     }
+    if (ceInputIsKeyPressed(CE_INPUT_KEY_T)) {
+        mouseLocked = !mouseLocked;
+        glfwSetInputMode(ceWindowHandle, GLFW_CURSOR, mouseLocked ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_DISABLED);
+    }
+    if (ceInputIsKeyPressed(CE_INPUT_KEY_M)) {
+        useMssa = !useMssa;
+    }
 
     float speed = 1000.0f * ceWindowDt;
-    if (ceWindowGetKeyPressed(GLFW_KEY_W)) {
+    if (ceInputIsKeyDown(CE_INPUT_KEY_W)) {
         camera.pos = glms_vec3_add(camera.pos, glms_vec3_scale(camera.front, speed));
     }
-    if (ceWindowGetKeyPressed(GLFW_KEY_S)) {
+    if (ceInputIsKeyDown(CE_INPUT_KEY_S)) {
         camera.pos = glms_vec3_sub(camera.pos, glms_vec3_scale(camera.front, speed));
     }
-    if (ceWindowGetKeyPressed(GLFW_KEY_A)) {
+    if (ceInputIsKeyDown(CE_INPUT_KEY_A)) {
         camera.pos = glms_vec3_sub(camera.pos, glms_vec3_scale(glms_normalize(glms_cross(camera.front, camera.up)), speed));
     }
-    if (ceWindowGetKeyPressed(GLFW_KEY_D)) {
+    if (ceInputIsKeyDown(CE_INPUT_KEY_D)) {
         camera.pos = glms_vec3_add(camera.pos, glms_vec3_scale(glms_normalize(glms_cross(camera.front, camera.up)), speed));
     }
-    if (ceWindowGetKeyPressed(GLFW_KEY_LEFT_SHIFT)) {
+    if (ceInputIsKeyDown(CE_INPUT_KEY_LEFT_SHIFT)) {
         camera.pos.y -= speed;
     }
-    if (ceWindowGetKeyPressed(GLFW_KEY_SPACE)) {
+    if (ceInputIsKeyDown(CE_INPUT_KEY_SPACE)) {
         camera.pos.y += speed;
+    }
+
+    if (ceInputIsKeyPressed(CE_INPUT_KEY_BACKSPACE)) {
+        mu_input_keydown(&ctx, MU_KEY_BACKSPACE);
+    }
+    if (ceInputIsKeyReleased(CE_INPUT_KEY_BACKSPACE)) {
+        mu_input_keyup(&ctx, MU_KEY_BACKSPACE);
+    }
+    if (ceInputIsKeyReleased(CE_INPUT_KEY_ENTER)) {
+        mu_input_keydown(&ctx, MU_KEY_RETURN);
+    }
+    if (ceInputIsKeyReleased(CE_INPUT_KEY_ENTER)) {
+        mu_input_keyup(&ctx, MU_KEY_RETURN);
+    }
+
+    vec2s mousePos = ceInputGetMousePos();
+    int mouseX = (int)mousePos.x;
+    int mouseY = (int)mousePos.y;
+    mu_input_mousemove(&ctx, mouseX, mouseY);
+    for (int mouse = CE_INPUT_MOUSE_LEFT; mouse <= CE_INPUT_MOUSE_MIDDLE; mouse++) {
+        if (ceInputIsMousePressed(mouse)) {
+            mu_input_mousedown(&ctx, mouseX, mouseY, 1 << mouse);
+        }
+        if (ceInputIsMouseReleased(mouse)) {
+            mu_input_mouseup(&ctx, mouseX, mouseY, 1 << mouse);
+        }
     }
 }
 
@@ -360,14 +408,65 @@ void HDRRender() {
     ceCullMode(VK_CULL_MODE_NONE);
     ceDraw(6, 1);
 
+    ceUIBegin();
+
+    mu_Command *cmd = NULL;
+    while (mu_next_command(&ctx, &cmd)) {
+        switch (cmd->type) {
+        case MU_COMMAND_TEXT:
+            ceUIDrawText(&font, (vec2s){cmd->text.pos.x, cmd->text.pos.y}, FONT_SIZE, 
+                         (vec4s){cmd->text.color.r, cmd->text.color.g, cmd->text.color.b, cmd->text.color.a}, cmd->text.str);
+            break;
+        case MU_COMMAND_RECT:
+            ceUIDrawRectangle((vec2s){cmd->rect.rect.x, cmd->rect.rect.y}, (vec2s){cmd->rect.rect.w, cmd->rect.rect.h}, 
+                              (vec4s){cmd->rect.color.r, cmd->rect.color.g, cmd->rect.color.g, cmd->rect.color.a});
+            break;
+        case MU_COMMAND_CLIP: {
+                VkRect2D scissor = {
+                    .offset = {
+                        .x = cmd->clip.rect.x,
+                        .y = cmd->clip.rect.y
+                    },
+                    .extent = {
+                        .width  = cmd->clip.rect.w,
+                        .height = cmd->clip.rect.h
+                    }
+                };
+                vkCmdSetScissorWithCountEXT(ceCoreCurFrameResource->cmdBuf, 1, &scissor);
+            }
+            break;
+        case MU_COMMAND_ICON:
+        default:
+            break;
+        }
+    }
+
+    // ceUIDrawText(&font, (vec2s){10, 10}, FONT_SIZE, (vec4s){255, 255, 255, 255}, "FPS: %d", ceWindowFps);
+
+    ceUIEnd(&uiShader, &textShader, VERTEX_SHADER_PC_SIZE);
+
     ceEndRenderingSwapchain();
     ceTransitionLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
                        VK_IMAGE_ASPECT_COLOR_BIT, ceCoreSwapchain.imgs[ceCoreCurImgIdx]);
 }
 
+int TextWidth(mu_Font f, const char *str, int len) {
+    (void)f;
+    return ceUIGetTextSize(&font, FONT_SIZE, "%.s", len, str).x;
+}
+
+int TextHeight(mu_Font f) {
+    (void)f;
+    return ceUIGetTextSize(&font, FONT_SIZE, "H").y;
+}
+
 int main(void) {
     InitWindow();
     InitEngine();
+
+    mu_init(&ctx);
+    ctx.text_width = TextWidth;
+    ctx.text_height = TextHeight;
 
     perspective = glms_perspective_rh_zo(glm_rad(camera.fov), (float)ceWindowWidth / ceWindowHeight, CAMERA_NEAR, CAMERA_FAR);
     perspective.raw[1][1] *= -1.0f;
@@ -401,14 +500,45 @@ int main(void) {
     ceSkyboxUpdateDescriptorSet(&skybox, &samplersDs, 0);
 
     ceModelCreate(&model, "assets/Sponza/Sponza.gltf");
-    ceModelUpdateDescriptorSet(&model, &samplersDs, 4);
+    ceModelUpdateDescriptorSet(&model, &samplersDs, 5);
 
-    ceShadowInit(2048, 4 + 1, &ubosDs, 1, &samplersDs, 2);
+    ceUIFontLoad(&font, "assets/font.ttf", VK_FILTER_LINEAR, &samplersDs, 4);
+
+    ceShadowInit(1024, 4 + 1, &ubosDs, 1, &samplersDs, 2);
 
     while (!ceWindowShouldClose()) {
         ceWindowUpdate();
+        ceInputUpdate();
 
         HandleInputs();
+
+        mu_begin(&ctx);
+        if (mu_begin_window(&ctx, "My Window", mu_rect(10, 10, 280, 160))) {
+            mu_layout_row(&ctx, 2, (int[]) { 70, -1 }, 0);
+
+            char buffer[1024];
+
+            snprintf(buffer, 1024, "FPS: %u", ceWindowFps);
+            mu_label(&ctx, buffer);
+
+            if (mu_header(&ctx, "Player")) {
+                mu_layout_row(&ctx, 3, (int[]) { 70, 70, 70 }, 0);
+
+                snprintf(buffer, 1024, "X: %.0f", camera.pos.x);
+                mu_label(&ctx, buffer);
+
+                snprintf(buffer, 1024, "Y: %.0f", camera.pos.y);
+                mu_label(&ctx, buffer);
+
+                snprintf(buffer, 1024, "Z: %.0f", camera.pos.z);
+                mu_label(&ctx, buffer);
+            }
+
+            mu_checkbox(&ctx, "MSAA", (int *)&useMssa);
+
+            mu_end_window(&ctx);
+        }
+        mu_end(&ctx);
 
         if (ceUpdate(onResize)) {
             continue;
@@ -425,8 +555,6 @@ int main(void) {
         ceSubmitAndDraw();
 
         ceWindowEnd();
-
-        // fprintf(stderr, "Frames per second: %u\n", ceWindowFps);
     }
     Cleanup();
 }
