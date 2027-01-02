@@ -22,6 +22,7 @@ work and boilerplate code in order to abstract the wild nature of Vulkan. Additi
 - "Cross platform" (Windows and Linux / NVIDIA, AMD and Intel)
 - raw C API
 - Textures
+- UI & Text
 
 ## Dependencies
 
@@ -31,3 +32,4 @@ work and boilerplate code in order to abstract the wild nature of Vulkan. Additi
 - stb
 - cglm
 - Assimp
+- microui
